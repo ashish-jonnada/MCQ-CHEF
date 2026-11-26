@@ -26,4 +26,4 @@
 - **Known Open Items**:
   - Live Chrome UI click-through for Session 2 needs manual verification (browser subagent lacked active Chrome remote debugging `DevToolsActivePort`).
   - Direct PDF-card links to Learning Tools / Analytics on Dashboard are planned in Session 3.
-- **Exact Next Task**: **Session 4, Phase 4.5 (Commit & Tag `v1.0.0`)** — 26 safe files staged and security-checked; awaiting user approval to commit, tag `v1.0.0`, and push to `origin/main`.
+- **Exact Next Task**: **Session 4, Phase 4.5 (Push & Tag `v1.0.0`)** — Initial commit `944a39c` created on `main` and `develop` checked out; awaiting user approval before pushing or tagging `v1.0.0`.
