@@ -1,0 +1,812 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b1324" />
+  <title>MCQ-CHEF — Personal PDF Question Bank</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="/static/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="/static/icons/icon-192.png" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=12" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand" id="brandHome" role="button" tabindex="0">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+            <path d="M9 10h6" />
+            <path d="M9 14h4" />
+          </svg>
+        </div>
+        <div>
+          <span class="brand-name">MCQ-CHEF</span>
+          <span class="brand-tag">Personal PDF Question Bank</span>
+        </div>
+      </div>
+
+      <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Toggle navigation menu" aria-expanded="false">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+          <line x1="3" y1="6" x2="21" y2="6" />
+          <line x1="3" y1="12" x2="21" y2="12" />
+          <line x1="3" y1="18" x2="21" y2="18" />
+        </svg>
+      </button>
+
+      <nav class="topbar-actions" id="topbarActions" aria-label="Primary navigation">
+        <button type="button" class="btn btn-outline btn-sm nav-link-btn is-active" id="navDashboardBtn">
+          Dashboard
+        </button>
+        <button type="button" class="btn btn-outline btn-sm nav-link-btn" id="learningToolsBtn">
+          Learning Tools
+        </button>
+        <button type="button" class="btn btn-outline btn-sm nav-link-btn" id="analyticsBtn">
+          Analytics
+        </button>
+        <button type="button" class="btn btn-outline btn-sm nav-link-btn" id="installAppBtn" hidden>
+          Install App
+        </button>
+        <button type="button" class="btn btn-gold" id="uploadTriggerBtn">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="17 8 12 3 7 8" />
+            <line x1="12" y1="3" x2="12" y2="15" />
+          </svg>
+          <span>Upload PDF</span>
+        </button>
+        <input type="file" id="pdfFileInput" accept=".pdf,application/pdf" multiple hidden />
+      </nav>
+    </div>
+  </header>
+
+  <div id="offlineBanner" class="app-banner app-banner--warn" hidden role="status">
+    <div class="container app-banner-inner">
+      <span>You are offline. Cached UI is available, but PDF uploads and SQLite quiz persistence require server connectivity.</span>
+      <button type="button" class="btn btn-outline btn-sm" id="retryConnectionBtn">Retry Connection</button>
+    </div>
+  </div>
+
+  <div id="updateBanner" class="app-banner app-banner--info" hidden role="status">
+    <div class="container app-banner-inner">
+      <span>A new version of MCQ-CHEF is available.</span>
+      <button type="button" class="btn btn-gold btn-sm" id="applyUpdateBtn">Update Now</button>
+    </div>
+  </div>
+
+  <main class="container main-content">
+    <!-- Dashboard View -->
+    <section id="dashboardView">
+      <!-- Stats Row -->
+      <div class="stats-grid" aria-label="Question bank summary">
+        <article class="stat-card">
+          <div class="stat-icon stat-icon--navy" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+            </svg>
+          </div>
+          <div>
+            <span class="stat-label">Total PDFs</span>
+            <strong class="stat-value" id="statTotalPdfs">0</strong>
+          </div>
+        </article>
+        <article class="stat-card">
+          <div class="stat-icon stat-icon--gold" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+              <line x1="12" y1="17" x2="12.01" y2="17" />
+            </svg>
+          </div>
+          <div>
+            <span class="stat-label">Total Questions</span>
+            <strong class="stat-value" id="statTotalQuestions">0</strong>
+          </div>
+        </article>
+        <article class="stat-card">
+          <div class="stat-icon stat-icon--success" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+              <polyline points="22 4 12 14.01 9 11.01" />
+            </svg>
+          </div>
+          <div>
+            <span class="stat-label">Verified Questions</span>
+            <strong class="stat-value stat-value--success" id="statVerifiedQuestions">0</strong>
+          </div>
+        </article>
+        <article class="stat-card">
+          <div class="stat-icon stat-icon--warn" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="8" x2="12" y2="12" />
+              <line x1="12" y1="16" x2="12.01" y2="16" />
+            </svg>
+          </div>
+          <div>
+            <span class="stat-label">Pending Verification</span>
+            <strong class="stat-value stat-value--warn" id="statNeedsReview">0</strong>
+          </div>
+        </article>
+      </div>
+
+      <!-- Single Main Drag-and-Drop Upload Area -->
+      <div class="upload-zone" id="uploadDropzone" tabindex="0" role="button" aria-label="Upload PDF files by clicking or dragging and dropping">
+        <div class="upload-zone-icon" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+            <line x1="12" y1="18" x2="12" y2="12" />
+            <polyline points="9 15 12 12 15 15" />
+          </svg>
+        </div>
+        <div class="upload-zone-copy">
+          <strong>Drop MCQ PDFs here or click to browse</strong>
+          <span>Supports single-column, two-column, and section-based MCQ PDFs (max 50 MB each)</span>
+        </div>
+      </div>
+
+      <!-- Upload Status Feed -->
+      <div id="uploadStatusArea" class="upload-status-area" hidden></div>
+
+      <!-- Uploaded PDFs Section -->
+      <div class="section-header">
+        <div>
+          <h2>Uploaded Question Banks</h2>
+          <span class="section-subtitle" id="pdfListCountLabel">0 documents</span>
+        </div>
+        <div class="dashboard-controls">
+          <input
+            type="search"
+            id="pdfSearchInput"
+            class="search-input"
+            placeholder="Search PDF by name..."
+            aria-label="Search PDF by name"
+          />
+          <select id="pdfSortSelect" class="select-input" aria-label="Sort PDFs">
+            <option value="recent">Recently Uploaded</option>
+            <option value="alpha">Alphabetical (A–Z)</option>
+            <option value="questions">Question Count</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="pdfListContainer" class="pdf-list"></div>
+
+      <!-- Empty State -->
+      <div id="emptyState" class="empty-state" hidden>
+        <div class="empty-state-badge" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+          </svg>
+        </div>
+        <h3>Welcome to MCQ-CHEF</h3>
+        <p>No MCQ PDFs have been uploaded yet. Use the upload area above to import your first PDF and build your local question bank.</p>
+      </div>
+    </section>
+
+    <!-- Question Preview View -->
+    <section id="previewView" hidden>
+      <div class="preview-toolbar">
+        <button type="button" class="btn btn-outline" id="backToDashboardBtn">
+          &larr; Back to Dashboard
+        </button>
+        <div class="preview-actions">
+          <button type="button" class="btn btn-gold" id="previewStartQuizBtn">
+            Start Quiz
+          </button>
+          <a id="viewOriginalPdfLink" class="btn btn-outline" target="_blank" rel="noopener noreferrer">
+            View Original PDF
+          </a>
+        </div>
+      </div>
+
+      <div class="preview-header-card">
+        <div class="preview-title-row">
+          <div>
+            <span class="eyebrow">Question Extraction Preview</span>
+            <h1 id="previewFilename">Document.pdf</h1>
+          </div>
+          <div id="previewStatusBadge" class="status-badge">Processed</div>
+        </div>
+
+        <p id="previewStatusMessage" class="preview-status-msg"></p>
+
+        <div class="preview-metrics">
+          <div class="metric-pill">
+            <span class="metric-label">Questions</span>
+            <strong id="previewTotalQuestions">0</strong>
+          </div>
+          <div class="metric-pill">
+            <span class="metric-label">Sections</span>
+            <strong id="previewTotalSections">0</strong>
+          </div>
+          <div class="metric-pill">
+            <span class="metric-label">Pages</span>
+            <strong id="previewTotalPages">0</strong>
+          </div>
+          <div class="metric-pill">
+            <span class="metric-label">Flagged</span>
+            <strong id="previewFlaggedCount">0</strong>
+          </div>
+        </div>
+      </div>
+
+      <!-- Filters -->
+      <div class="preview-filters">
+        <div class="filter-group">
+          <label for="sectionFilter">Section:</label>
+          <select id="sectionFilter" class="select-input">
+            <option value="ALL">All Sections</option>
+          </select>
+          <button type="button" class="btn btn-outline btn-sm" id="renameSectionBtn" hidden>
+            Rename Section
+          </button>
+        </div>
+        <label class="toggle-check">
+          <input type="checkbox" id="flaggedOnlyToggle" />
+          <span>Show flagged for verification only</span>
+        </label>
+      </div>
+
+      <div id="previewNotification" class="status-toast" hidden></div>
+      <div id="questionsContainer" class="questions-container"></div>
+    </section>
+    <!-- Quiz Setup View -->
+    <section id="quizSetupView" hidden>
+      <div class="preview-toolbar">
+        <button type="button" class="btn btn-outline" id="quizSetupBackBtn">
+          &larr; Back to Dashboard
+        </button>
+      </div>
+      <div id="resumeSessionsPanel" class="resume-panel" hidden>
+        <div class="resume-panel-header">
+          <span class="eyebrow">Welcome Back!</span>
+          <h2>Unfinished Quiz Session(s)</h2>
+        </div>
+        <div id="resumeSessionsList" class="resume-list"></div>
+      </div>
+
+      <div class="quiz-setup-card">
+        <span class="eyebrow" id="quizSetupEyebrow">Start New Attempt</span>
+        <h1 id="quizSetupFilename">Document.pdf</h1>
+        <form id="quizSetupForm" class="modal-form">
+          <div class="form-field">
+            <label>Select Mode</label>
+            <div class="mode-grid">
+              <label class="mode-option">
+                <input type="radio" name="quizMode" value="learn" checked />
+                <div>
+                  <strong>Learn Mode</strong>
+                  <span>Immediate feedback, no forced timer, retry wrong answers</span>
+                </div>
+              </label>
+              <label class="mode-option">
+                <input type="radio" name="quizMode" value="exam" />
+                <div>
+                  <strong>Exam Mode</strong>
+                  <span>Timed test, question navigator, results only after submission</span>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-field">
+              <label for="quizSectionSelect">Section</label>
+              <select id="quizSectionSelect"></select>
+            </div>
+            <div class="form-field">
+              <label for="quizCountSelect">Question Count</label>
+              <select id="quizCountSelect"></select>
+            </div>
+          </div>
+
+          <div id="examTimerGroup" class="form-field" hidden>
+            <label for="examTimerSelect">Exam Timer</label>
+            <select id="examTimerSelect">
+              <option value="30">30 minutes</option>
+              <option value="45">45 minutes</option>
+              <option value="60" selected>60 minutes</option>
+              <option value="90">90 minutes</option>
+            </select>
+          </div>
+
+          <label class="toggle-check">
+            <input type="checkbox" id="quizShuffleToggle" />
+            <span>Shuffle questions</span>
+          </label>
+
+          <p id="quizSetupError" class="form-error" hidden></p>
+
+          <div class="modal-actions">
+            <button type="submit" class="btn btn-gold" id="startQuizSessionBtn">Start Learn Mode</button>
+          </div>
+        </form>
+      </div>
+
+      <div id="completedSessionsPanel" class="resume-panel" hidden>
+        <div class="resume-panel-header">
+          <span class="eyebrow">Attempt History</span>
+          <h2>Completed Sessions</h2>
+        </div>
+        <div id="completedSessionsList" class="resume-list"></div>
+      </div>
+    </section>
+
+    <!-- Practice / Learn Mode View -->
+    <section id="practiceView" hidden>
+      <div class="quiz-topbar">
+        <div>
+          <span class="eyebrow">Learn / Practice Mode</span>
+          <h2 id="practiceFilename">Document.pdf</h2>
+        </div>
+        <div class="exam-header-right">
+          <span id="practiceSaveStatus" class="save-pill" hidden>Saved</span>
+          <button type="button" class="btn btn-gold btn-sm" id="finishPracticeBtn">Finish &amp; View Score</button>
+        </div>
+      </div>
+
+      <div class="quiz-progress-card">
+        <div class="quiz-progress-meta">
+          <span id="practiceQuestionCounter">Question 1 of 60</span>
+          <span id="practiceAnsweredCounter">Answered: 0 / 60</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="practiceProgressBar" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <div class="exam-layout">
+        <div class="exam-main">
+          <div id="practiceQuestionCard" class="question-card"></div>
+
+          <div class="quiz-nav-bar">
+            <button type="button" class="btn btn-outline" id="practicePrevBtn">&larr; Previous</button>
+            <button type="button" class="btn btn-outline" id="practiceFlagBtn">Flag for Review</button>
+            <button type="button" class="btn btn-outline" id="practiceNextUnansweredBtn">Next Unanswered</button>
+            <button type="button" class="btn btn-navy" id="practiceNextBtn">Next Question &rarr;</button>
+          </div>
+        </div>
+
+        <aside class="exam-navigator-card" id="practiceNavigatorCard">
+          <div class="navigator-header-row">
+            <h3>Question Navigator</h3>
+            <button type="button" class="btn btn-outline btn-sm nav-collapse-btn" id="practiceNavToggleBtn" aria-expanded="true">
+              Hide
+            </button>
+          </div>
+          <div class="navigator-body" id="practiceNavigatorBody">
+            <div class="nav-legend">
+              <span><i class="dot dot--answered"></i> Answered</span>
+              <span><i class="dot dot--review"></i> Flagged</span>
+              <span><i class="dot"></i> Unanswered</span>
+            </div>
+            <div id="practiceNavigatorGrid" class="exam-navigator-grid"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Exam Mode View -->
+    <section id="examView" hidden>
+      <div class="quiz-topbar">
+        <div>
+          <span class="eyebrow">Exam Mode</span>
+          <h2 id="examFilename">Document.pdf</h2>
+        </div>
+        <div class="exam-header-right">
+          <span id="examSaveStatus" class="save-pill" hidden>Saved</span>
+          <div class="timer-pill" id="examTimerDisplay">60:00</div>
+          <button type="button" class="btn btn-gold btn-sm" id="submitExamBtn">Submit Exam</button>
+        </div>
+      </div>
+
+      <div class="exam-layout">
+        <div class="exam-main">
+          <div class="quiz-progress-card">
+            <div class="quiz-progress-meta">
+              <span id="examQuestionCounter">Question 1 of 60</span>
+              <span id="examStatusSummary">Answered: 0 | Unanswered: 60 | Marked: 0</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="examProgressBar" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div id="examQuestionCard" class="question-card"></div>
+
+          <div class="quiz-nav-bar">
+            <button type="button" class="btn btn-outline" id="examPrevBtn">&larr; Previous</button>
+            <button type="button" class="btn btn-outline" id="examMarkReviewBtn">Mark for Review</button>
+            <button type="button" class="btn btn-outline" id="examClearBtn">Clear Response</button>
+            <button type="button" class="btn btn-navy" id="examNextBtn">Next &rarr;</button>
+          </div>
+        </div>
+
+        <aside class="exam-navigator-card" id="examNavigatorCard">
+          <div class="navigator-header-row">
+            <h3>Question Navigator</h3>
+            <button type="button" class="btn btn-outline btn-sm nav-collapse-btn" id="examNavToggleBtn" aria-expanded="true">
+              Hide
+            </button>
+          </div>
+          <div class="navigator-body" id="examNavigatorBody">
+            <div class="nav-legend">
+              <span><i class="dot dot--answered"></i> Answered</span>
+              <span><i class="dot dot--review"></i> Marked</span>
+              <span><i class="dot dot--answered-review"></i> Ans + Marked</span>
+              <span><i class="dot"></i> Unanswered</span>
+            </div>
+            <div id="examNavigatorGrid" class="exam-navigator-grid"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Results View -->
+    <section id="resultsView" hidden>
+      <div class="preview-toolbar">
+        <button type="button" class="btn btn-outline" id="resultsDashboardBtn">&larr; Back to Dashboard</button>
+        <div class="preview-actions">
+          <a class="btn btn-outline" id="exportResultsPdfBtn" hidden target="_blank" rel="noopener noreferrer">Export PDF</a>
+          <button type="button" class="btn btn-gold" id="retryWrongBtn" hidden>Retry Wrong Answers</button>
+          <button type="button" class="btn btn-navy" id="newQuizBtn">New Quiz</button>
+        </div>
+      </div>
+
+      <div class="preview-header-card">
+        <span class="eyebrow" id="resultsModeLabel">Practice Results</span>
+        <h1 id="resultsFilename">Document.pdf</h1>
+        <div class="results-stats-grid">
+          <div class="metric-pill">
+            <span class="metric-label">Score</span>
+            <strong id="resultPercentage">0%</strong>
+          </div>
+          <div class="metric-pill">
+            <span class="metric-label">Total</span>
+            <strong id="resultTotal">0</strong>
+          </div>
+          <div class="metric-pill">
+            <span class="metric-label">Correct</span>
+            <strong id="resultCorrect">0</strong>
+          </div>
+          <div class="metric-pill">
+            <span class="metric-label">Wrong</span>
+            <strong id="resultWrong">0</strong>
+          </div>
+          <div class="metric-pill">
+            <span class="metric-label">Unanswered</span>
+            <strong id="resultUnanswered">0</strong>
+          </div>
+          <div class="metric-pill">
+            <span class="metric-label">Time Taken</span>
+            <strong id="resultTimeTaken">0m 0s</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-header">
+        <h2>Answer Review</h2>
+      </div>
+      <div id="resultsReviewList" class="questions-container"></div>
+    </section>
+
+    <!-- Learning Tools View (3-Step: Tool -> PDF -> Content) -->
+    <section id="learningToolsView" hidden>
+      <!-- Step 1: Tools Home -->
+      <div id="toolsHomeView">
+        <div class="preview-toolbar">
+          <button type="button" class="btn btn-outline" id="toolsBackBtn">&larr; Back to Dashboard</button>
+        </div>
+        <div class="preview-header-card">
+          <span class="eyebrow">Advanced Learning Tools</span>
+          <h1>Choose a Learning Tool</h1>
+          <p class="preview-status-msg">Select a tool below to view relevant PDFs and practice or review questions.</p>
+        </div>
+        <div class="form-grid-2">
+          <article class="pdf-card">
+            <div class="pdf-info">
+              <h3 class="pdf-filename">Wrong Answer Notebook</h3>
+              <p class="pdf-status-note">Review and retry questions answered incorrectly in Learn Mode.</p>
+            </div>
+            <div class="pdf-actions">
+              <button type="button" class="btn btn-navy btn-sm" data-select-tool="wrong">Open</button>
+            </div>
+          </article>
+          <article class="pdf-card">
+            <div class="pdf-info">
+              <h3 class="pdf-filename">Bookmarked Questions</h3>
+              <p class="pdf-status-note">Access and practice permanently bookmarked questions by PDF.</p>
+            </div>
+            <div class="pdf-actions">
+              <button type="button" class="btn btn-navy btn-sm" data-select-tool="bookmarks">Open</button>
+            </div>
+          </article>
+          <article class="pdf-card">
+            <div class="pdf-info">
+              <h3 class="pdf-filename">Search &amp; Filter</h3>
+              <p class="pdf-status-note">Search questions, options, and sections within a selected PDF.</p>
+            </div>
+            <div class="pdf-actions">
+              <button type="button" class="btn btn-navy btn-sm" data-select-tool="search">Open</button>
+            </div>
+          </article>
+          <article class="pdf-card">
+            <div class="pdf-info">
+              <h3 class="pdf-filename">Exam History</h3>
+              <p class="pdf-status-note">Inspect completed Exam Mode attempts, scores, and answer reviews.</p>
+            </div>
+            <div class="pdf-actions">
+              <button type="button" class="btn btn-navy btn-sm" data-select-tool="exam_history">Open</button>
+            </div>
+          </article>
+        </div>
+      </div>
+
+      <!-- Step 2: Tool-Specific PDF Selection -->
+      <div id="toolsPdfSelectView" hidden>
+        <div class="preview-toolbar">
+          <button type="button" class="btn btn-outline" id="toolsBackToToolsBtn">&larr; Back to Tools</button>
+        </div>
+        <div class="preview-header-card">
+          <span class="eyebrow">Select PDF</span>
+          <h1 id="toolsSelectedToolTitle">Wrong Answer Notebook</h1>
+          <p class="preview-status-msg" id="toolsSelectedToolDesc">Choose a PDF to open.</p>
+        </div>
+        <div id="toolsPdfCardsList" class="pdf-list"></div>
+      </div>
+
+      <!-- Step 3: PDF-Specific Tool Workspace -->
+      <div id="toolsWorkspaceView" hidden>
+        <div class="preview-toolbar">
+          <button type="button" class="btn btn-outline" id="toolsBackToPdfsBtn">&larr; Back to PDFs</button>
+        </div>
+
+        <div class="preview-header-card">
+          <span class="eyebrow" id="toolsWorkspaceEyebrow">Wrong Answer Notebook</span>
+          <h1 id="toolsSelectedPdfTitle">Document.pdf</h1>
+        </div>
+
+        <!-- Tool 1: Wrong Answer Notebook -->
+        <div id="toolsWrongTab" hidden>
+          <div class="preview-filters">
+            <span class="section-subtitle" id="wrongCountLabel">0 wrong answers</span>
+            <button type="button" class="btn btn-gold btn-sm" id="toolsRetryWrongBtn">Retry Wrong Answers</button>
+          </div>
+          <div id="wrongNotebookList" class="questions-container"></div>
+        </div>
+
+        <!-- Tool 2: Bookmarked Questions -->
+        <div id="toolsBookmarksTab" hidden>
+          <div class="preview-filters">
+            <span class="section-subtitle" id="bookmarksCountLabel">0 bookmarked questions</span>
+            <button type="button" class="btn btn-gold btn-sm" id="practiceBookmarksBtn">Practice Bookmarked</button>
+          </div>
+          <div id="bookmarksList" class="questions-container"></div>
+        </div>
+
+        <!-- Tool 3: Search & Filter -->
+        <div id="toolsSearchTab" hidden>
+          <div class="preview-filters">
+            <div class="dashboard-controls">
+              <input type="search" id="toolsSearchInput" class="search-input" placeholder="Search question, option, section..." />
+              <select id="toolsFilterSelect" class="select-input">
+                <option value="all">All Questions</option>
+                <option value="bookmarked">Bookmarked Questions</option>
+                <option value="wrong">Previously Wrong Questions</option>
+                <option value="verified">Verified Questions</option>
+                <option value="needs_verification">Pending Verification</option>
+              </select>
+              <select id="toolsSectionSelect" class="select-input">
+                <option value="ALL">All Sections</option>
+              </select>
+            </div>
+            <button type="button" class="btn btn-navy btn-sm" id="toolsSearchRunBtn">Search</button>
+          </div>
+          <div id="toolsSearchResults" class="questions-container"></div>
+        </div>
+
+        <!-- Tool 4: Exam History -->
+        <div id="toolsExamHistoryTab" hidden>
+          <div id="examHistoryList" class="questions-container"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Analytics & Backup View (Session 2: PDF-wise + Global Analytics) -->
+    <section id="analyticsView" hidden>
+      <!-- Step 1: Analytics Home (PDF Cards + Global Analytics + Backup) -->
+      <div id="analyticsHomeView">
+        <div class="preview-toolbar">
+          <button type="button" class="btn btn-outline" id="analyticsBackBtn">&larr; Back to Dashboard</button>
+          <button type="button" class="btn btn-navy btn-sm" id="analyticsGlobalBtn">View Global Analytics</button>
+        </div>
+
+        <div class="preview-header-card">
+          <span class="eyebrow">Performance &amp; Data Management</span>
+          <h1>Analytics</h1>
+          <p class="preview-status-msg">Select a PDF below to view PDF-specific performance, weak areas, and attempt history, or open Global Analytics.</p>
+        </div>
+
+        <div id="analyticsPdfGrid" class="pdf-grid" style="margin-bottom: 24px;"></div>
+
+        <div class="preview-header-card">
+          <div class="preview-title-row">
+            <div>
+              <span class="eyebrow">SQLite Data Safety</span>
+              <h2 style="margin: 0; font-size: 1.15rem; color: var(--navy-900);">Database Backup &amp; Restore</h2>
+            </div>
+            <button type="button" class="btn btn-gold btn-sm" id="createBackupBtn">Create Backup</button>
+          </div>
+          <div id="backupStatusToast" class="status-toast" hidden style="margin-top: 12px;"></div>
+          <div id="backupsList" class="resume-list" style="margin-top: 14px;"></div>
+        </div>
+      </div>
+
+      <!-- Step 2: Analytics Workspace (PDF-specific or Global) -->
+      <div id="analyticsWorkspaceView" hidden>
+        <div class="preview-toolbar">
+          <button type="button" class="btn btn-outline" id="analyticsBackToPdfsBtn">&larr; Back to PDFs</button>
+          <button type="button" class="btn btn-outline btn-sm" id="analyticsWorkspaceHomeBtn">Analytics Home</button>
+        </div>
+
+        <div class="preview-header-card">
+          <span class="eyebrow" id="analyticsScopeEyebrow">PDF Analytics</span>
+          <h1 id="analyticsScopeTitle">Analytics</h1>
+          <div class="stats-grid" id="analyticsOverviewGrid" style="margin-top: 16px; margin-bottom: 0;"></div>
+        </div>
+
+        <div class="form-grid-2" style="margin-bottom: 20px;">
+          <article class="preview-header-card" style="margin-bottom: 0;">
+            <span class="eyebrow">Learn Mode Progress</span>
+            <div id="analyticsLearnSummary" class="pdf-meta" style="margin-top: 8px;"></div>
+          </article>
+          <article class="preview-header-card" style="margin-bottom: 0;">
+            <span class="eyebrow">Exam Mode Analytics</span>
+            <div id="analyticsExamSummary" class="pdf-meta" style="margin-top: 8px;"></div>
+          </article>
+        </div>
+
+        <div class="section-header">
+          <h2>Weak Areas (&lt; 70% Accuracy)</h2>
+        </div>
+        <div id="analyticsWeakList" class="questions-container" style="margin-bottom: 22px;"></div>
+
+        <div class="section-header">
+          <h2>Section-wise Performance</h2>
+        </div>
+        <div id="analyticsSectionList" class="questions-container" style="margin-bottom: 22px;"></div>
+
+        <div class="section-header">
+          <h2>Attempt History</h2>
+        </div>
+        <div id="analyticsHistoryList" class="questions-container" style="margin-bottom: 24px;"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <strong>MCQ-CHEF</strong>
+        <span>Personal PDF Question Bank &amp; Exam Practice</span>
+      </div>
+      <div class="footer-meta">
+        <span>Version 1.0</span>
+        <span aria-hidden="true">&middot;</span>
+        <span>&copy; 2026 MCQ-CHEF</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Edit Question Modal -->
+  <div id="editQuestionModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
+    <div class="modal-card modal-card--wide">
+      <h3 id="editModalTitle">Edit Question</h3>
+      <form id="editQuestionForm" class="modal-form" novalidate>
+        <div class="form-field">
+          <label for="editQuestionText">Question Text</label>
+          <textarea id="editQuestionText" rows="3" required></textarea>
+        </div>
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label for="editOptionA">Option A</label>
+            <input type="text" id="editOptionA" required />
+          </div>
+          <div class="form-field">
+            <label for="editOptionB">Option B</label>
+            <input type="text" id="editOptionB" required />
+          </div>
+          <div class="form-field">
+            <label for="editOptionC">Option C</label>
+            <input type="text" id="editOptionC" required />
+          </div>
+          <div class="form-field">
+            <label for="editOptionD">Option D</label>
+            <input type="text" id="editOptionD" required />
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label for="editCorrectAnswer">Correct Answer</label>
+            <select id="editCorrectAnswer" required>
+              <option value="">Select answer...</option>
+              <option value="A">A</option>
+              <option value="B">B</option>
+              <option value="C">C</option>
+              <option value="D">D</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label for="editSectionSelect">Section</label>
+            <select id="editSectionSelect" required></select>
+          </div>
+        </div>
+        <div id="editNewSectionGroup" class="form-field" hidden>
+          <label for="editNewSectionInput">New Section Name</label>
+          <input type="text" id="editNewSectionInput" placeholder="e.g. Section H: Deep Learning" />
+        </div>
+        <p id="editFormError" class="form-error" hidden></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" id="cancelEditBtn">Cancel</button>
+          <button type="submit" class="btn btn-navy" id="saveEditBtn">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Rename Section Modal -->
+  <div id="renameSectionModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="renameModalTitle">
+    <div class="modal-card">
+      <h3 id="renameModalTitle">Rename Section</h3>
+      <form id="renameSectionForm" class="modal-form" novalidate>
+        <div class="form-field">
+          <label for="renameSectionInput">Section Name</label>
+          <input type="text" id="renameSectionInput" required />
+        </div>
+        <p id="renameFormError" class="form-error" hidden></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" id="cancelRenameBtn">Cancel</button>
+          <button type="submit" class="btn btn-navy" id="saveRenameBtn">Save Section Name</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Delete Confirmation Modal -->
+  <div id="deleteModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
+    <div class="modal-card">
+      <h3 id="deleteModalTitle">Delete PDF &amp; Extracted Questions?</h3>
+      <p id="deleteModalDesc">
+        This will permanently remove the uploaded PDF file and all extracted questions from your database.
+      </p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" id="cancelDeleteBtn">Cancel</button>
+        <button type="button" class="btn btn-danger" id="confirmDeleteBtn">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Submit Exam Confirmation Modal -->
+  <div id="submitExamModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="submitExamTitle">
+    <div class="modal-card">
+      <h3 id="submitExamTitle">Confirm Exam Submission</h3>
+      <p id="submitExamDesc">Review your exam summary before final submission. Answers cannot be changed once submitted.</p>
+      <div class="submit-summary-grid" id="submitExamSummary"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" id="cancelSubmitExamBtn">Cancel</button>
+        <button type="button" class="btn btn-gold" id="confirmSubmitExamBtn">Confirm Submit</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="{{ url_for('static', filename='js/app.js') }}?v=13"></script>
+  <script src="{{ url_for('static', filename='js/quiz.js') }}?v=9"></script>
+  <script src="{{ url_for('static', filename='js/tools.js') }}?v=7"></script>
+  <script src="{{ url_for('static', filename='js/analytics.js') }}?v=2"></script>
+  <script src="{{ url_for('static', filename='js/pwa.js') }}?v=2"></script>
+</body>
+</html>

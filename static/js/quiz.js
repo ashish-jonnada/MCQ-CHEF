@@ -1,0 +1,981 @@
+const ACTIVE_SESSION_KEY = "mcq_chef_active_session_id";
+
+const quizState = {
+  sourceData: null,
+  session: null,
+  mode: "learn",
+  questions: [],
+  currentIndex: 0,
+  answers: {},
+  markedForReview: new Set(),
+  timerSecondsLeft: 0,
+  timerInterval: null,
+  pendingSavePayload: null,
+  isCompleting: false,
+};
+
+const qEls = {
+  quizSetupView: document.getElementById("quizSetupView"),
+  quizSetupBackBtn: document.getElementById("quizSetupBackBtn"),
+  quizSetupFilename: document.getElementById("quizSetupFilename"),
+  quizSetupForm: document.getElementById("quizSetupForm"),
+  quizSectionSelect: document.getElementById("quizSectionSelect"),
+  quizCountSelect: document.getElementById("quizCountSelect"),
+  examTimerGroup: document.getElementById("examTimerGroup"),
+  examTimerSelect: document.getElementById("examTimerSelect"),
+  quizShuffleToggle: document.getElementById("quizShuffleToggle"),
+  quizSetupError: document.getElementById("quizSetupError"),
+  startQuizSessionBtn: document.getElementById("startQuizSessionBtn"),
+  resumeSessionsPanel: document.getElementById("resumeSessionsPanel"),
+  resumeSessionsList: document.getElementById("resumeSessionsList"),
+  completedSessionsPanel: document.getElementById("completedSessionsPanel"),
+  completedSessionsList: document.getElementById("completedSessionsList"),
+
+  practiceView: document.getElementById("practiceView"),
+  practiceFilename: document.getElementById("practiceFilename"),
+  practiceSaveStatus: document.getElementById("practiceSaveStatus"),
+  practiceQuestionCounter: document.getElementById("practiceQuestionCounter"),
+  practiceAnsweredCounter: document.getElementById("practiceAnsweredCounter"),
+  practiceProgressBar: document.getElementById("practiceProgressBar"),
+  practiceQuestionCard: document.getElementById("practiceQuestionCard"),
+  practicePrevBtn: document.getElementById("practicePrevBtn"),
+  practiceFlagBtn: document.getElementById("practiceFlagBtn"),
+  practiceNextUnansweredBtn: document.getElementById("practiceNextUnansweredBtn"),
+  practiceNextBtn: document.getElementById("practiceNextBtn"),
+  practiceNavigatorGrid: document.getElementById("practiceNavigatorGrid"),
+  practiceNavToggleBtn: document.getElementById("practiceNavToggleBtn"),
+  practiceNavigatorBody: document.getElementById("practiceNavigatorBody"),
+  finishPracticeBtn: document.getElementById("finishPracticeBtn"),
+
+  examView: document.getElementById("examView"),
+  examFilename: document.getElementById("examFilename"),
+  examSaveStatus: document.getElementById("examSaveStatus"),
+  examTimerDisplay: document.getElementById("examTimerDisplay"),
+  examQuestionCounter: document.getElementById("examQuestionCounter"),
+  examStatusSummary: document.getElementById("examStatusSummary"),
+  examProgressBar: document.getElementById("examProgressBar"),
+  examQuestionCard: document.getElementById("examQuestionCard"),
+  examPrevBtn: document.getElementById("examPrevBtn"),
+  examMarkReviewBtn: document.getElementById("examMarkReviewBtn"),
+  examClearBtn: document.getElementById("examClearBtn"),
+  examNextBtn: document.getElementById("examNextBtn"),
+  examNavigatorGrid: document.getElementById("examNavigatorGrid"),
+  examNavToggleBtn: document.getElementById("examNavToggleBtn"),
+  examNavigatorBody: document.getElementById("examNavigatorBody"),
+  submitExamBtn: document.getElementById("submitExamBtn"),
+
+  submitExamModal: document.getElementById("submitExamModal"),
+  submitExamDesc: document.getElementById("submitExamDesc"),
+  submitExamSummary: document.getElementById("submitExamSummary"),
+  cancelSubmitExamBtn: document.getElementById("cancelSubmitExamBtn"),
+  confirmSubmitExamBtn: document.getElementById("confirmSubmitExamBtn"),
+
+  resultsView: document.getElementById("resultsView"),
+  resultsDashboardBtn: document.getElementById("resultsDashboardBtn"),
+  exportResultsPdfBtn: document.getElementById("exportResultsPdfBtn"),
+  retryWrongBtn: document.getElementById("retryWrongBtn"),
+  newQuizBtn: document.getElementById("newQuizBtn"),
+  resultsModeLabel: document.getElementById("resultsModeLabel"),
+  resultsFilename: document.getElementById("resultsFilename"),
+  resultPercentage: document.getElementById("resultPercentage"),
+  resultTotal: document.getElementById("resultTotal"),
+  resultCorrect: document.getElementById("resultCorrect"),
+  resultWrong: document.getElementById("resultWrong"),
+  resultUnanswered: document.getElementById("resultUnanswered"),
+  resultTimeTaken: document.getElementById("resultTimeTaken"),
+  resultsReviewList: document.getElementById("resultsReviewList"),
+};
+
+function stopQuizTimer() {
+  if (quizState.timerInterval) {
+    clearInterval(quizState.timerInterval);
+    quizState.timerInterval = null;
+  }
+}
+
+function setActiveQuizPointer(sessionId) {
+  sessionStorage.setItem(ACTIVE_SESSION_KEY, String(sessionId));
+  window.history.replaceState(null, "", `#session=${sessionId}`);
+}
+
+function clearActiveQuizPointer() {
+  sessionStorage.removeItem(ACTIVE_SESSION_KEY);
+  if (window.location.hash.startsWith("#session=")) {
+    window.history.replaceState(null, "", window.location.pathname);
+  }
+}
+
+function setSaveIndicator(stateName) {
+  const el = quizState.mode === "exam" ? qEls.examSaveStatus : qEls.practiceSaveStatus;
+  if (!el) return;
+  el.hidden = false;
+  if (stateName === "saving") {
+    el.className = "save-pill save-pill--saving";
+    el.textContent = "Saving...";
+  } else if (stateName === "saved") {
+    el.className = "save-pill";
+    el.textContent = "Saved";
+  } else if (stateName === "error") {
+    el.className = "save-pill save-pill--error";
+    el.innerHTML = `Save Failed <button type="button" class="save-retry-btn" id="retrySaveBtn">Retry</button>`;
+    const retryBtn = el.querySelector("#retrySaveBtn");
+    if (retryBtn) {
+      retryBtn.addEventListener("click", () => {
+        if (quizState.pendingSavePayload) {
+          persistAnswerPayload(quizState.pendingSavePayload);
+        }
+      });
+    }
+  }
+}
+
+async function persistAnswerPayload(payload) {
+  if (!quizState.session) return;
+  quizState.pendingSavePayload = payload;
+  setSaveIndicator("saving");
+
+  try {
+    const res = await fetch(`/api/quiz-sessions/${quizState.session.id}/answer`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      setSaveIndicator("error");
+      return;
+    }
+    const data = await res.json();
+    quizState.session = data.session;
+    quizState.pendingSavePayload = null;
+    setSaveIndicator("saved");
+  } catch (err) {
+    setSaveIndicator("error");
+  }
+}
+
+async function persistQuestionPosition(newIndex) {
+  if (!quizState.session) return;
+  try {
+    await fetch(`/api/quiz-sessions/${quizState.session.id}/position`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ current_question_index: newIndex }),
+    });
+  } catch (err) {
+    // Non-fatal; position also saved on next answer
+  }
+}
+
+function getSelectedQuizMode() {
+  const checked = document.querySelector('input[name="quizMode"]:checked');
+  return checked ? checked.value : "learn";
+}
+
+function updateQuestionCountOptions() {
+  if (!quizState.sourceData) return;
+  const sec = qEls.quizSectionSelect.value;
+  const pool =
+    sec === "ALL"
+      ? quizState.sourceData.questions
+      : quizState.sourceData.questions.filter((q) => q.section_name === sec);
+  const maxCount = pool.length;
+
+  qEls.quizCountSelect.innerHTML = `<option value="ALL">All questions (${maxCount})</option>`;
+  [10, 20, 30, 45].forEach((n) => {
+    if (n < maxCount) {
+      const opt = document.createElement("option");
+      opt.value = String(n);
+      opt.textContent = `${n} questions`;
+      qEls.quizCountSelect.appendChild(opt);
+    }
+  });
+}
+
+function formatDurationMMSS(secs) {
+  const s = Math.max(0, secs);
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+}
+
+function renderSessionPanels(sessionsData) {
+  const inProgress = sessionsData.in_progress || [];
+  const completed = sessionsData.completed || [];
+
+  qEls.resumeSessionsList.innerHTML = "";
+  if (inProgress.length > 0) {
+    qEls.resumeSessionsPanel.hidden = false;
+    inProgress.forEach((s) => {
+      const modeTitle = s.mode === "exam" ? "Exam Mode" : "Learn Mode";
+      const timerNote = s.mode === "exam" ? ` · Remaining: ${formatDurationMMSS(s.remaining_seconds)}` : "";
+      const row = document.createElement("div");
+      row.className = "resume-item";
+      row.innerHTML = `
+        <div class="resume-item-info">
+          <strong>${modeTitle} (Session #${s.id})</strong>
+          <span>Progress: ${s.current_question_index + 1} / ${s.total_questions} · Answered: ${s.answered_count} · Unanswered: ${s.unanswered_count}${timerNote}</span>
+        </div>
+        <button type="button" class="btn btn-gold btn-sm" data-resume-id="${s.id}">Resume Quiz</button>
+      `;
+      row.querySelector("[data-resume-id]").addEventListener("click", () => loadAndOpenSession(s.id));
+      qEls.resumeSessionsList.appendChild(row);
+    });
+  } else {
+    qEls.resumeSessionsPanel.hidden = true;
+  }
+
+  qEls.completedSessionsList.innerHTML = "";
+  if (completed.length > 0) {
+    qEls.completedSessionsPanel.hidden = false;
+    completed.slice(0, 5).forEach((s) => {
+      const modeTitle = s.mode === "exam" ? "Exam Mode" : "Learn Mode";
+      const row = document.createElement("div");
+      row.className = "resume-item";
+      row.innerHTML = `
+        <div class="resume-item-info">
+          <strong>${modeTitle} — ${s.score_percentage}% (${s.score_correct}/${s.total_questions})</strong>
+          <span>Status: ${window.escapeHtml(s.status)} · Answered: ${s.answered_count} · Unanswered: ${s.unanswered_count}</span>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" data-view-result-id="${s.id}">View Results</button>
+      `;
+      row.querySelector("[data-view-result-id]").addEventListener("click", () => loadAndOpenSession(s.id));
+      qEls.completedSessionsList.appendChild(row);
+    });
+  } else {
+    qEls.completedSessionsPanel.hidden = true;
+  }
+}
+
+async function openQuizSetup(pdfId) {
+  stopQuizTimer();
+  clearActiveQuizPointer();
+
+  const [qRes, sRes] = await Promise.all([
+    fetch(`/api/pdfs/${pdfId}/questions`),
+    fetch(`/api/pdfs/${pdfId}/quiz-sessions`),
+  ]);
+  if (!qRes.ok) return;
+  const data = await qRes.json();
+  const sessionsData = sRes.ok ? await sRes.json() : { in_progress: [], completed: [] };
+
+  quizState.sourceData = data;
+  renderSessionPanels(sessionsData);
+
+  qEls.quizSetupFilename.textContent = data.pdf.original_filename;
+  qEls.quizSectionSelect.innerHTML = `<option value="ALL">All Sections (${data.questions.length})</option>`;
+  data.sections.forEach((s) => {
+    const opt = document.createElement("option");
+    opt.value = s.name;
+    opt.textContent = `${s.name} (${s.count})`;
+    qEls.quizSectionSelect.appendChild(opt);
+  });
+
+  updateQuestionCountOptions();
+  qEls.quizSetupError.hidden = true;
+  qEls.quizShuffleToggle.checked = false;
+
+  const mode = getSelectedQuizMode();
+  qEls.examTimerGroup.hidden = mode !== "exam";
+  qEls.startQuizSessionBtn.textContent = mode === "exam" ? "Start Exam" : "Start Learn Mode";
+
+  window.hideAllViews();
+  qEls.quizSetupView.hidden = false;
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+async function startQuizFromSetup(e) {
+  e.preventDefault();
+  if (!quizState.sourceData) return;
+
+  const mode = getSelectedQuizMode();
+  const section = qEls.quizSectionSelect.value;
+  const count = qEls.quizCountSelect.value;
+  const shuffle = qEls.quizShuffleToggle.checked;
+  const timer_minutes = Number(qEls.examTimerSelect.value || 60);
+
+  qEls.startQuizSessionBtn.disabled = true;
+  qEls.quizSetupError.hidden = true;
+
+  try {
+    const res = await fetch("/api/quiz-sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        pdf_id: quizState.sourceData.pdf.id,
+        mode,
+        section,
+        count,
+        shuffle,
+        timer_minutes,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      qEls.quizSetupError.textContent = data.error || "Could not start quiz session.";
+      qEls.quizSetupError.hidden = false;
+      return;
+    }
+    hydrateAndEnterSession(data);
+  } catch (err) {
+    qEls.quizSetupError.textContent = "Network error starting quiz session.";
+    qEls.quizSetupError.hidden = false;
+  } finally {
+    qEls.startQuizSessionBtn.disabled = false;
+  }
+}
+
+async function loadAndOpenSession(sessionId) {
+  try {
+    const res = await fetch(`/api/quiz-sessions/${sessionId}`);
+    if (!res.ok) {
+      clearActiveQuizPointer();
+      return;
+    }
+    const data = await res.json();
+    hydrateAndEnterSession(data);
+  } catch (err) {
+    clearActiveQuizPointer();
+  }
+}
+
+function hydrateAndEnterSession(data) {
+  stopQuizTimer();
+  const { session, questions, answers } = data;
+  quizState.session = session;
+  quizState.mode = session.mode;
+  quizState.questions = questions;
+  quizState.currentIndex = Math.min(session.current_question_index || 0, Math.max(0, questions.length - 1));
+  quizState.answers = {};
+  quizState.markedForReview = new Set();
+  quizState.pendingSavePayload = null;
+  quizState.isCompleting = false;
+
+  Object.entries(answers || {}).forEach(([qidStr, ansObj]) => {
+    const qid = Number(qidStr);
+    if (ansObj.selected_option) {
+      quizState.answers[qid] = ansObj.selected_option;
+    }
+    if (ansObj.is_flagged) {
+      quizState.markedForReview.add(qid);
+    }
+  });
+
+  if (session.status !== "in_progress") {
+    clearActiveQuizPointer();
+    renderResultsView(session, questions, quizState.answers);
+    return;
+  }
+
+  setActiveQuizPointer(session.id);
+  window.hideAllViews();
+
+  if (session.mode === "learn") {
+    qEls.practiceFilename.textContent = session.pdf_filename || "Question Bank";
+    setSaveIndicator("saved");
+    qEls.practiceView.hidden = false;
+    renderPracticeQuestion();
+  } else {
+    qEls.examFilename.textContent = session.pdf_filename || "Question Bank";
+    setSaveIndicator("saved");
+    quizState.timerSecondsLeft = session.remaining_seconds ?? 0;
+    updateExamTimerDisplay();
+    quizState.timerInterval = setInterval(() => {
+      quizState.timerSecondsLeft -= 1;
+      updateExamTimerDisplay();
+      if (quizState.timerSecondsLeft <= 0) {
+        stopQuizTimer();
+        completeActiveSession();
+      }
+    }, 1000);
+    qEls.examView.hidden = false;
+    renderExamQuestion();
+  }
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function getOptionText(q, letter) {
+  if (!letter) return "";
+  return q[`option_${letter.toLowerCase()}`] || "";
+}
+
+function renderPracticeNavigator() {
+  if (!qEls.practiceNavigatorGrid) return;
+  qEls.practiceNavigatorGrid.innerHTML = "";
+  quizState.questions.forEach((q, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    let cls = "nav-q-btn";
+    if (quizState.markedForReview.has(q.id)) cls += " nav-q-btn--review";
+    else if (quizState.answers[q.id]) cls += " nav-q-btn--answered";
+    if (idx === quizState.currentIndex) cls += " nav-q-btn--current";
+    btn.className = cls;
+    btn.textContent = String(idx + 1);
+    btn.addEventListener("click", () => {
+      quizState.currentIndex = idx;
+      persistQuestionPosition(idx);
+      renderPracticeQuestion();
+    });
+    qEls.practiceNavigatorGrid.appendChild(btn);
+  });
+}
+
+function renderPracticeQuestion() {
+  const total = quizState.questions.length;
+  const idx = quizState.currentIndex;
+  const q = quizState.questions[idx];
+  const answeredCount = Object.keys(quizState.answers).length;
+  let correctCount = 0;
+  let wrongCount = 0;
+  quizState.questions.forEach((item) => {
+    const ans = quizState.answers[item.id];
+    if (ans) {
+      if (item.correct_answer && ans === item.correct_answer) correctCount += 1;
+      else wrongCount += 1;
+    }
+  });
+  const unansweredCount = total - answeredCount;
+  const progressPct = total > 0 ? Math.round((answeredCount / total) * 100) : 0;
+  const flaggedCount = quizState.markedForReview.size;
+  const selectedLetter = quizState.answers[q.id] || "";
+  const isAnswered = Boolean(selectedLetter);
+  const isCorrect = isAnswered && q.correct_answer && selectedLetter === q.correct_answer;
+  const isFlagged = quizState.markedForReview.has(q.id);
+
+  qEls.practiceQuestionCounter.textContent = `Question ${idx + 1} of ${total} (${progressPct}%)`;
+  qEls.practiceAnsweredCounter.textContent =
+    `Answered: ${answeredCount} | Correct: ${correctCount} | Wrong: ${wrongCount} | Unanswered: ${unansweredCount} | Flagged: ${flaggedCount}`;
+  qEls.practiceProgressBar.style.width = `${progressPct}%`;
+
+  qEls.practicePrevBtn.disabled = idx === 0;
+  qEls.practiceNextBtn.disabled = idx === total - 1;
+  if (qEls.practiceFlagBtn) {
+    qEls.practiceFlagBtn.textContent = isFlagged ? "Unflag Review" : "Flag for Review";
+  }
+
+  const opts = [
+    { letter: "A", text: q.option_a },
+    { letter: "B", text: q.option_b },
+    { letter: "C", text: q.option_c },
+    { letter: "D", text: q.option_d },
+  ];
+
+  let feedbackHtml = "";
+  if (isAnswered) {
+    if (q.correct_answer) {
+      const correctText = getOptionText(q, q.correct_answer);
+      const expl = q.explanation ? ` — ${window.escapeHtml(q.explanation)}` : "";
+      feedbackHtml = `
+        <span class="feedback-badge ${isCorrect ? "feedback-badge--correct" : "feedback-badge--incorrect"}">
+          ${isCorrect ? "Correct!" : "Incorrect!"}
+        </span>
+        <span class="answer-tag">Correct Answer: ${window.escapeHtml(q.correct_answer)}) ${window.escapeHtml(correctText)}${expl}</span>
+      `;
+    } else {
+      feedbackHtml = `<span class="answer-tag">Correct Answer: Not detected</span>`;
+    }
+  }
+
+  qEls.practiceQuestionCard.innerHTML = `
+    <div class="question-card-top">
+      <span class="question-num-badge">Q${window.escapeHtml(q.question_number)}</span>
+      <div class="question-meta-right">
+        <span class="page-badge">${window.escapeHtml(q.section_name || "General")}</span>
+        <button type="button" class="bookmark-btn ${q.is_bookmarked ? "is-bookmarked" : ""}" id="practiceBookmarkBtn">
+          ${q.is_bookmarked ? "★ Bookmarked" : "☆ Bookmark"}
+        </button>
+      </div>
+    </div>
+    <p class="question-text">${window.escapeHtml(q.question_text)}</p>
+    <div class="options-grid">
+      ${opts
+        .map((o) => {
+          const isMissing = !o.text;
+          let cls = "option-item";
+          if (isMissing) cls += " option-item--missing";
+          else if (isAnswered) {
+            if (o.letter === q.correct_answer) cls += " option-item--correct";
+            else if (o.letter === selectedLetter) cls += " option-item--incorrect";
+          }
+          return `
+            <button type="button" class="${cls}" data-practice-opt="${o.letter}" ${isAnswered || isMissing ? "disabled" : ""}>
+              <span class="option-letter">${o.letter})</span>
+              <span>${isMissing ? "[Missing option]" : window.escapeHtml(o.text)}</span>
+            </button>
+          `;
+        })
+        .join("")}
+    </div>
+    <div class="question-footer">
+      <div class="question-footer-left">${feedbackHtml}</div>
+    </div>
+  `;
+
+  if (!isAnswered) {
+    qEls.practiceQuestionCard.querySelectorAll("[data-practice-opt]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const chosen = btn.dataset.practiceOpt;
+        quizState.answers[q.id] = chosen;
+        renderPracticeQuestion();
+        persistAnswerPayload({
+          question_id: q.id,
+          selected_option: chosen,
+          current_question_index: quizState.currentIndex,
+        });
+      });
+    });
+  }
+
+  const bmBtn = qEls.practiceQuestionCard.querySelector("#practiceBookmarkBtn");
+  if (bmBtn) {
+    bmBtn.addEventListener("click", async () => {
+      const nextState = !q.is_bookmarked;
+      const res = await fetch(`/api/bookmarks/${q.id}`, {
+        method: nextState ? "POST" : "DELETE",
+      });
+      if (res.ok) {
+        q.is_bookmarked = nextState;
+        renderPracticeQuestion();
+      }
+    });
+  }
+
+  renderPracticeNavigator();
+}
+
+function updateExamTimerDisplay() {
+  const secs = Math.max(0, quizState.timerSecondsLeft);
+  qEls.examTimerDisplay.textContent = formatDurationMMSS(secs);
+  qEls.examTimerDisplay.classList.toggle("timer-pill--low", secs <= 300);
+}
+
+function renderExamQuestion() {
+  const total = quizState.questions.length;
+  const idx = quizState.currentIndex;
+  const q = quizState.questions[idx];
+  const selectedLetter = quizState.answers[q.id] || "";
+  const isMarked = quizState.markedForReview.has(q.id);
+
+  const answeredCount = Object.keys(quizState.answers).length;
+  const unansweredCount = total - answeredCount;
+  const markedCount = quizState.markedForReview.size;
+
+  qEls.examQuestionCounter.textContent = `Question ${idx + 1} of ${total}`;
+  qEls.examStatusSummary.textContent = `Answered: ${answeredCount} | Unanswered: ${unansweredCount} | Marked: ${markedCount}`;
+  if (qEls.examProgressBar) {
+    qEls.examProgressBar.style.width = `${total > 0 ? Math.round((answeredCount / total) * 100) : 0}%`;
+  }
+  qEls.examPrevBtn.disabled = idx === 0;
+  qEls.examNextBtn.disabled = idx === total - 1;
+  qEls.examMarkReviewBtn.textContent = isMarked ? "Unmark Review" : "Mark for Review";
+  if (qEls.examClearBtn) {
+    qEls.examClearBtn.disabled = !selectedLetter;
+  }
+
+  const opts = [
+    { letter: "A", text: q.option_a },
+    { letter: "B", text: q.option_b },
+    { letter: "C", text: q.option_c },
+    { letter: "D", text: q.option_d },
+  ];
+
+  qEls.examQuestionCard.innerHTML = `
+    <div class="question-card-top">
+      <span class="question-num-badge">Q${window.escapeHtml(q.question_number)}</span>
+      <span class="page-badge">${window.escapeHtml(q.section_name || "General")}</span>
+    </div>
+    <p class="question-text">${window.escapeHtml(q.question_text)}</p>
+    <div class="options-grid">
+      ${opts
+        .map((o) => {
+          const isMissing = !o.text;
+          let cls = "option-item";
+          if (isMissing) cls += " option-item--missing";
+          else if (o.letter === selectedLetter) cls += " option-item--selected";
+          return `
+            <button type="button" class="${cls}" data-exam-opt="${o.letter}" ${isMissing ? "disabled" : ""}>
+              <span class="option-letter">${o.letter})</span>
+              <span>${isMissing ? "[Missing option]" : window.escapeHtml(o.text)}</span>
+            </button>
+          `;
+        })
+        .join("")}
+    </div>
+  `;
+
+  qEls.examQuestionCard.querySelectorAll("[data-exam-opt]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const chosen = btn.dataset.examOpt;
+      quizState.answers[q.id] = chosen;
+      renderExamQuestion();
+      persistAnswerPayload({
+        question_id: q.id,
+        selected_option: chosen,
+        current_question_index: quizState.currentIndex,
+      });
+    });
+  });
+
+  renderExamNavigator();
+}
+
+function renderExamNavigator() {
+  qEls.examNavigatorGrid.innerHTML = "";
+  quizState.questions.forEach((q, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    const hasAns = Boolean(quizState.answers[q.id]);
+    const isMarked = quizState.markedForReview.has(q.id);
+    let cls = "nav-q-btn";
+    if (hasAns && isMarked) cls += " nav-q-btn--answered-review";
+    else if (isMarked) cls += " nav-q-btn--review";
+    else if (hasAns) cls += " nav-q-btn--answered";
+    if (idx === quizState.currentIndex) cls += " nav-q-btn--current";
+    btn.className = cls;
+    btn.textContent = String(idx + 1);
+    btn.addEventListener("click", () => {
+      quizState.currentIndex = idx;
+      persistQuestionPosition(idx);
+      renderExamQuestion();
+    });
+    qEls.examNavigatorGrid.appendChild(btn);
+  });
+}
+
+async function completeActiveSession() {
+  if (!quizState.session || quizState.isCompleting) return;
+  quizState.isCompleting = true;
+  stopQuizTimer();
+  qEls.submitExamModal.hidden = true;
+
+  try {
+    if (quizState.pendingSavePayload) {
+      await persistAnswerPayload(quizState.pendingSavePayload);
+    }
+    const res = await fetch(`/api/quiz-sessions/${quizState.session.id}/complete`, {
+      method: "POST",
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    quizState.session = data.session;
+    clearActiveQuizPointer();
+
+    const restoredAnswers = {};
+    Object.entries(data.answers || {}).forEach(([qidStr, ansObj]) => {
+      if (ansObj.selected_option) restoredAnswers[Number(qidStr)] = ansObj.selected_option;
+    });
+    renderResultsView(data.session, data.questions, restoredAnswers);
+    if (typeof window.checkDeferredAppUpdate === "function") window.checkDeferredAppUpdate();
+  } finally {
+    quizState.isCompleting = false;
+  }
+}
+
+function formatTimeTaken(secs) {
+  const s = Math.max(0, secs || 0);
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${mins}m ${rem}s`;
+}
+
+function renderResultsView(session, questions, answersMap) {
+  const total = session.total_questions;
+  const correct = session.score_correct;
+  const wrong = session.score_wrong;
+  const unanswered = session.score_unanswered;
+  const percentage = Math.round(session.score_percentage);
+
+  const wrongQuestions = questions.filter((q) => {
+    const chosen = answersMap[q.id] || "";
+    return chosen && (!q.correct_answer || chosen !== q.correct_answer);
+  });
+
+  qEls.resultsModeLabel.textContent =
+    session.mode === "exam"
+      ? session.status === "expired"
+        ? "Exam Results (Time Expired)"
+        : "Exam Results"
+      : "Learn Mode Results";
+  qEls.resultsFilename.textContent = session.pdf_filename || "Question Bank";
+  qEls.resultPercentage.textContent = `${percentage}%`;
+  qEls.resultTotal.textContent = String(total);
+  qEls.resultCorrect.textContent = String(correct);
+  qEls.resultWrong.textContent = String(wrong);
+  qEls.resultUnanswered.textContent = String(unanswered);
+  if (qEls.resultTimeTaken) {
+    qEls.resultTimeTaken.textContent = formatTimeTaken(session.time_taken_seconds);
+  }
+  if (qEls.exportResultsPdfBtn) {
+    qEls.exportResultsPdfBtn.hidden = session.status === "in_progress";
+    qEls.exportResultsPdfBtn.href = `/api/quiz-sessions/${session.id}/export-pdf`;
+  }
+
+  qEls.retryWrongBtn.hidden = !(session.mode === "learn" && wrongQuestions.length > 0);
+  qEls.retryWrongBtn.onclick = async () => {
+    const res = await fetch("/api/quiz-sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        pdf_id: session.pdf_id,
+        mode: "learn",
+        question_ids: wrongQuestions.map((q) => q.id),
+      }),
+    });
+    if (res.ok) {
+      hydrateAndEnterSession(await res.json());
+    }
+  };
+
+  qEls.resultsReviewList.innerHTML = "";
+  questions.forEach((q, idx) => {
+    const chosen = answersMap[q.id] || "";
+    const isUnanswered = !chosen;
+    const isCorrect = !isUnanswered && q.correct_answer && chosen === q.correct_answer;
+
+    const opts = [
+      { letter: "A", text: q.option_a },
+      { letter: "B", text: q.option_b },
+      { letter: "C", text: q.option_c },
+      { letter: "D", text: q.option_d },
+    ];
+
+    let badge = `<span class="status-badge status-badge--needs_review">Unanswered</span>`;
+    if (!isUnanswered) {
+      badge = isCorrect
+        ? `<span class="feedback-badge feedback-badge--correct">Correct</span>`
+        : `<span class="feedback-badge feedback-badge--incorrect">Incorrect</span>`;
+    }
+
+    const card = document.createElement("article");
+    card.className = "question-card";
+    card.innerHTML = `
+      <div class="question-card-top">
+        <span class="question-num-badge">#${idx + 1} (Q${window.escapeHtml(q.question_number)})</span>
+        ${badge}
+      </div>
+      <p class="question-text">${window.escapeHtml(q.question_text)}</p>
+      <div class="options-grid">
+        ${opts
+          .map((o) => {
+            let cls = "mgmt-option-item";
+            if (!o.text) cls += " option-item--missing";
+            else if (o.letter === q.correct_answer) cls += " option-item--correct";
+            else if (o.letter === chosen) cls += " option-item--incorrect";
+            return `
+              <div class="${cls}">
+                <span class="option-letter">${o.letter})</span>
+                <span>${o.text ? window.escapeHtml(o.text) : "[Missing option]"}</span>
+              </div>
+            `;
+          })
+          .join("")}
+      </div>
+      <div class="question-footer">
+        <span class="answer-tag">
+          Your Answer: ${chosen || "None"} | Correct Answer: ${q.correct_answer || "Not detected"}
+        </span>
+      </div>
+    `;
+    qEls.resultsReviewList.appendChild(card);
+  });
+
+  window.hideAllViews();
+  qEls.resultsView.hidden = false;
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+// Event Listeners
+document.querySelectorAll('input[name="quizMode"]').forEach((radio) => {
+  radio.addEventListener("change", () => {
+    const mode = getSelectedQuizMode();
+    qEls.examTimerGroup.hidden = mode !== "exam";
+    qEls.startQuizSessionBtn.textContent = mode === "exam" ? "Start Exam" : "Start Learn Mode";
+  });
+});
+
+qEls.quizSectionSelect.addEventListener("change", updateQuestionCountOptions);
+qEls.quizSetupBackBtn.addEventListener("click", () => window.showDashboard());
+qEls.quizSetupForm.addEventListener("submit", startQuizFromSetup);
+
+qEls.practicePrevBtn.addEventListener("click", () => {
+  if (quizState.currentIndex > 0) {
+    quizState.currentIndex -= 1;
+    persistQuestionPosition(quizState.currentIndex);
+    renderPracticeQuestion();
+  }
+});
+
+if (qEls.practiceFlagBtn) {
+  qEls.practiceFlagBtn.addEventListener("click", () => {
+    const q = quizState.questions[quizState.currentIndex];
+    const nextFlagged = !quizState.markedForReview.has(q.id);
+    if (nextFlagged) quizState.markedForReview.add(q.id);
+    else quizState.markedForReview.delete(q.id);
+    renderPracticeQuestion();
+    persistAnswerPayload({
+      question_id: q.id,
+      is_flagged: nextFlagged,
+      current_question_index: quizState.currentIndex,
+    });
+  });
+}
+
+qEls.practiceNextBtn.addEventListener("click", () => {
+  if (quizState.currentIndex < quizState.questions.length - 1) {
+    quizState.currentIndex += 1;
+    persistQuestionPosition(quizState.currentIndex);
+    renderPracticeQuestion();
+  }
+});
+
+qEls.practiceNextUnansweredBtn.addEventListener("click", () => {
+  const total = quizState.questions.length;
+  for (let offset = 1; offset <= total; offset += 1) {
+    const candidate = (quizState.currentIndex + offset) % total;
+    if (!quizState.answers[quizState.questions[candidate].id]) {
+      quizState.currentIndex = candidate;
+      persistQuestionPosition(candidate);
+      renderPracticeQuestion();
+      return;
+    }
+  }
+});
+
+qEls.finishPracticeBtn.addEventListener("click", completeActiveSession);
+
+qEls.examPrevBtn.addEventListener("click", () => {
+  if (quizState.currentIndex > 0) {
+    quizState.currentIndex -= 1;
+    persistQuestionPosition(quizState.currentIndex);
+    renderExamQuestion();
+  }
+});
+
+qEls.examNextBtn.addEventListener("click", () => {
+  if (quizState.currentIndex < quizState.questions.length - 1) {
+    quizState.currentIndex += 1;
+    persistQuestionPosition(quizState.currentIndex);
+    renderExamQuestion();
+  }
+});
+
+qEls.examMarkReviewBtn.addEventListener("click", () => {
+  const q = quizState.questions[quizState.currentIndex];
+  const nextFlagged = !quizState.markedForReview.has(q.id);
+  if (nextFlagged) quizState.markedForReview.add(q.id);
+  else quizState.markedForReview.delete(q.id);
+  renderExamQuestion();
+  persistAnswerPayload({
+    question_id: q.id,
+    is_flagged: nextFlagged,
+    current_question_index: quizState.currentIndex,
+  });
+});
+
+if (qEls.examClearBtn) {
+  qEls.examClearBtn.addEventListener("click", () => {
+    const q = quizState.questions[quizState.currentIndex];
+    if (!quizState.answers[q.id]) return;
+    delete quizState.answers[q.id];
+    renderExamQuestion();
+    persistAnswerPayload({
+      question_id: q.id,
+      selected_option: "",
+      current_question_index: quizState.currentIndex,
+    });
+  });
+}
+
+qEls.submitExamBtn.addEventListener("click", () => {
+  const total = quizState.questions.length;
+  const answered = Object.keys(quizState.answers).length;
+  const unanswered = total - answered;
+  const marked = quizState.markedForReview.size;
+  if (qEls.submitExamSummary) {
+    qEls.submitExamSummary.innerHTML = `
+      <div class="metric-pill"><span class="metric-label">Total Questions</span><strong>${total}</strong></div>
+      <div class="metric-pill"><span class="metric-label">Answered</span><strong>${answered}</strong></div>
+      <div class="metric-pill"><span class="metric-label">Unanswered</span><strong>${unanswered}</strong></div>
+      <div class="metric-pill"><span class="metric-label">Marked for Review</span><strong>${marked}</strong></div>
+    `;
+  }
+  qEls.submitExamModal.hidden = false;
+});
+
+qEls.cancelSubmitExamBtn.addEventListener("click", () => {
+  qEls.submitExamModal.hidden = true;
+});
+
+qEls.confirmSubmitExamBtn.addEventListener("click", completeActiveSession);
+
+qEls.resultsDashboardBtn.addEventListener("click", () => window.showDashboard());
+qEls.newQuizBtn.addEventListener("click", () => {
+  if (quizState.session) openQuizSetup(quizState.session.pdf_id);
+});
+
+async function startCustomLearnSession(pdfId, questionIds) {
+  const res = await fetch("/api/quiz-sessions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      pdf_id: pdfId,
+      mode: "learn",
+      question_ids: questionIds,
+    }),
+  });
+  if (res.ok) {
+    hydrateAndEnterSession(await res.json());
+  }
+}
+
+function setupNavCollapse(btn, body) {
+  if (!btn || !body) return;
+  const collapseOnMobile = window.innerWidth <= 900;
+  body.classList.toggle("is-collapsed", collapseOnMobile);
+  btn.textContent = collapseOnMobile ? "Show" : "Hide";
+  btn.setAttribute("aria-expanded", collapseOnMobile ? "false" : "true");
+  btn.addEventListener("click", () => {
+    const collapsed = body.classList.toggle("is-collapsed");
+    btn.textContent = collapsed ? "Show" : "Hide";
+    btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  });
+}
+
+setupNavCollapse(qEls.practiceNavToggleBtn, qEls.practiceNavigatorBody);
+setupNavCollapse(qEls.examNavToggleBtn, qEls.examNavigatorBody);
+
+async function startSectionLearnSession(pdfId, sectionName) {
+  const res = await fetch("/api/quiz-sessions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      pdf_id: pdfId,
+      mode: "learn",
+      section: sectionName,
+      count: "ALL",
+    }),
+  });
+  if (res.ok) {
+    hydrateAndEnterSession(await res.json());
+  }
+}
+
+window.openQuizSetup = openQuizSetup;
+window.loadAndOpenSession = loadAndOpenSession;
+window.stopQuizTimer = stopQuizTimer;
+window.clearActiveQuizPointer = clearActiveQuizPointer;
+window.startCustomLearnSession = startCustomLearnSession;
+window.startSectionLearnSession = startSectionLearnSession;
+
+// Restore active session on page load / browser refresh
+(function restoreActiveSessionOnLoad() {
+  let sid = null;
+  if (window.location.hash.startsWith("#session=")) {
+    sid = parseInt(window.location.hash.slice("#session=".length), 10);
+  } else {
+    const stored = sessionStorage.getItem(ACTIVE_SESSION_KEY);
+    if (stored) sid = parseInt(stored, 10);
+  }
+  if (sid && !Number.isNaN(sid)) {
+    loadAndOpenSession(sid);
+  }
+})();
