@@ -105,3 +105,76 @@
 - **NOT TESTED**: `POST /api/admin/backups/restore` UI button flow in a live browser.
 - **FAIL**: None.
 - **Next Task**: Session 4, Phase 4.4 (awaiting user approval).
+
+## v1.1 Planning & Technical Validation (2026-11-27)
+- **Completed**:
+  - Validated SQLite schema, `_finalize_session_in_db()` scoring, hardware (`14 GiB` RAM, `RTX 3050 4 GiB` VRAM), sequential single-model Ollama feasibility, background queue design, and retry separation.
+  - Integrated v1.1 Sessions 0–7 roadmap into `ROADMAP.md` and finalized architectural decisions into `DECISIONS.md`.
+- **Next Task**: v1.1 Session 1 — Live QA and Regression Verification.
+
+## v1.1 Session 1 — Live QA & Regression Verification (2026-11-27)
+- **Executed**: Ran Phases 1.1–1.6 against an isolated temporary copy of `data/database.db` and temporary backup directory via `app.test_client()` (original DB and backups untouched).
+- **PASS**:
+  - **Phases 1.1 & 1.5 (Dashboard, PDF Management & Delete Isolation)**: `/` (200), `/api/pdfs` (2 PDFs), disposable PDF upload/questions/file/delete (`DELETE /api/pdfs/<id>` 200) without affecting existing PDFs; `app.js?v=13` delete modal & trash icon verified.
+  - **Phase 1.2 (Learning Tools)**: `tools.js?v=7` (`showToolsHome`, `openToolPdfList`, `openToolPdfContent`, `toolsState`) and `?pdf_id=` filtering across `/api/wrong-answers`, `/api/bookmarks`, `/api/questions/search`, and `/api/exam-history`.
+  - **Phase 1.3 (Analytics)**: `analytics.js?v=2` (`showAnalyticsHome`, `openAnalyticsWorkspace`), global & per-PDF `/api/analytics` reconciliation.
+  - **Phase 1.4 (Backup & Restore)**: `GET /api/admin/backups`, `POST /api/admin/backups`, `POST /api/admin/backups/restore` on isolated temp DB, `PRAGMA integrity_check` (`ok`), `PRAGMA foreign_key_check` (`ok`).
+  - **Phase 1.6 (PWA Assets & Certs)**: `/manifest.webmanifest` (200), `/sw.js` (200), `certs/server.crt` & `certs/server.key` present.
+- **NOT TESTED**: Live desktop Chrome DOM click-through (no active `DevToolsActivePort`) and live Android PWA / LAN HTTPS device testing (no connected Android device).
+- **FAIL**: None. No code fixes required.
+- **Next Task**: v1.1 Session 2 — Database Migrations & Exam Snapshots (awaiting user approval).
+
+## v1.1 Session 2 — Database Foundation & Migrations (2026-11-27)
+- **Completed**:
+  - Created pre-migration backup `data/backups/mcq_chef_backup_20261127_073513.db` (`131072` bytes, `integrity: ok`).
+  - Added `schema_migrations` (version `1`), `question_answers`, `question_explanations`, `ai_jobs`, and `quiz_session_answers` snapshot columns (`expected_answer`, `answer_source`, `reliability_status`) in `services/db.py` (`init_db()`).
+  - Validated idempotency, `PRAGMA integrity_check` (`ok`), `PRAGMA foreign_key_check` (`[]`), backward-compatible `app.test_client()` endpoints, and backup rollback on an isolated DB copy (`pdfs: 2`, `questions: 259`, `quiz_sessions: 3`, `quiz_session_answers: 3`, `question_bookmarks: 0`). Original `data/database.db` untouched.
+- **Next Task**: v1.1 Session 3 — Fair Scoring & Answer Management (awaiting user approval).
+
+## v1.1 Session 3 — Answer Management System (2026-11-27)
+- **Completed**:
+  - **Phase 3.1 & 3.3 (`services/db.py`)**: Added `resolve_question_answer()`, `record_answer_candidate()`, and `get_ai_eligible_questions()` with priority `manual` > `pdf_inline`/`pdf_key` > `ai_local` > `unknown`, deduplicated candidate storage, and `questions.correct_answer` sync.
+  - **Phase 3.2 (`services/question_parser.py`)**: Enhanced `ANSWER_KEY_HEADER_RE` and `ANSWER_KEY_PAIR_RE`, added section-wise answer-key mapping (`section_answer_keys`), conflict/ambiguity detection (`Conflicting answer key entries`), and `answer_source` provenance.
+  - **Phase 3.4 (`app.py`)**: Wired `record_answer_candidate()` into `upload_pdfs()` and `update_question()`.
+- **Tests Executed**: 12-item test suite + existing PDF regression (`14`, `15`, `17`) passed on an isolated temp DB copy; original `data/database.db` untouched.
+- **Next Task**: v1.1 Session 4 — Quiz Explanations & Feedback UI (awaiting user approval).
+
+## v1.1 Session 3 Fix — Tabular Answer-Key Detection Regression (2026-11-27)
+- **Root Cause**: `Multilayer Perceptron (MLP) MCQ Assessment.pdf` stores its two-column `Question` / `Correct Answer` table across Pages 3 and 4, which PyMuPDF extracts one cell per line (`1\nB`, `2\nC`, ..., `15\nB`). `ANSWER_KEY_PAIR_RE` only matched same-line pairs.
+- **Fix (`services/question_parser.py`)**: Added `pending_key_num` state inside `in_answer_key` to pair standalone question numbers on one line with option letters `(A–D)` on the following line across page breaks, preserving section-wise mapping and conflict detection.
+- **Verified**: All 15 MLP mappings (`1:B, 2:C, 3:B, 4:C, 5:C, 6:B, 7:B, 8:C, 9:A, 10:C, 11:B, 12:B, 13:B, 14:C, 15:B`) extracted with `answer_source="pdf_key"` and `verification_status="verified"`; duplicate prevention and existing PDFs regression passed.
+
+## v1.1 Session 3 Fix — PDF Footer Leakage into Options (2026-11-27)
+- **Root Cause**: `extract_questions_from_pages()` appended trailing page-footer lines (`Multilayer Perceptron (MLP) — MCQ Assessment` and `Page 1 of 4`) as continuation text to the last option (`Q4` option D became `293 Multilayer Perceptron (MLP) — MCQ Assessment Page 1 of 4`).
+- **Fix (`services/question_parser.py`)**: Added `PAGE_NUM_LINE_RE` (`Page X of Y`) and `_detect_recurring_furniture(pages)` (lines `6 <= len <= 100` repeating verbatim across >= 2 pages, excluding questions/options/sections/answers) to filter recurring page furniture.
+- **Verified**: `Q4` option D = `'293'`, all 15 MLP questions & answer-key mappings (`1:B ... 15:B`) exact, and existing PDFs regression passed on isolated temp DB.
+
+## v1.1 Session 4 — Exam Integrity & Dual Scoring (2026-11-27)
+- **Completed**:
+  - **Phase 4.1 (`app.py`)**: `_finalize_session_in_db()` persists immutable `expected_answer`, `answer_source`, and `reliability_status` snapshots in `quiz_session_answers` (including unanswered questions); `_load_session_questions_and_answers()` reads closed-exam snapshots so later edits/AI changes never alter historical exam results.
+  - **Phase 4.2 (`app.py`)**: `_compute_session_dual_scores()` computes Confirmed Score (`confirmed_correct / confirmed_total * 100`) and Overall Provisional Score (`(confirmed_correct + ai_correct) / (confirmed_total + ai_total) * 100`), excluding `unverified` from both denominators and returning `None` (`N/A` in UI) when denominator is 0.
+  - **Phase 4.3 (`templates/index.html`, `static/js/quiz.js`, `static/js/tools.js`, `static/sw.js`)**: Updated Exam Results & History UI with Confirmed Score, Overall (incl. AI) Score, AI-Provisional/Unverified counts, reliability badges, and post-submit existing explanations; bumped `quiz.js?v=10`, `tools.js?v=8`, `mcq-chef-shell-v8`.
+  - **Phase 4.4 (`services/admin.py`)**: Excluded unverified questions from `wrong` counts and added `confirmed_accuracy` & `provisional_accuracy` to `exam` analytics.
+- **Tests Executed**: All 15 test cases passed on an isolated temp DB copy (original `data/database.db` untouched).
+- **Next Task**: v1.1 Session 5 — PDF Extraction Improvements (awaiting user approval after live manual testing).
+
+## v1.1 Session 4 UI Polish — Compact Results & Application Dark Mode (2026-11-27)
+- **Completed**:
+  - **Part A (Compact Exam Results UI in `templates/index.html`, `static/js/quiz.js`, `static/css/style.css`)**: Replaced the multi-pill results header with one `.results-score-hero` card (percentage, `correct / scored` fraction, progress bar, and conditional secondary note `#resultSecondaryScore` shown only when provisional differs or AI/unverified items exist), 3 compact metric pills (`Correct`, `Wrong`, `Unanswered`), and subtle `Time Taken` metadata.
+  - **Part B (Application-wide Dark Mode)**: Added anti-flash `<head>` theme script (`dark` default via `localStorage['mcq-chef-theme']`), accessible `#themeToggleBtn` in `#topbarActions`, `applyTheme()` in `static/js/app.js`, and `[data-theme="dark"]` charcoal/obsidian (`#111318` / `#1a1d24`) theme rules in `static/css/style.css`.
+  - Bumped `style.css?v=13`, `app.js?v=14`, `quiz.js?v=11`, and `mcq-chef-shell-v9` in `static/sw.js`.
+- **Verified**: `app.test_client()` confirmed all updated HTML IDs, anti-flash script, CSS `[data-theme="dark"]` rules, JS handlers, and Service Worker cache version (`UI_AND_THEME_ASSETS_PASS`). Live browser visual inspection & toggle click-through `NOT TESTED`.
+
+## v1.1 Session 4 Fix — Dark Mode Contrast & Option Surfaces (2026-11-27)
+- **Root Cause**:
+  1. Dashboard `.stat-value` and `.upload-zone-copy strong` used `color: var(--navy-900)` (`#111c36`), and `.upload-zone` had `#cbd5e1` dashed border.
+  2. Exam Setup `.form-field label`, `.mode-option`, `.mode-option strong`, `.mode-option span`, `.toggle-check`, and plain `<select>` elements inside `.modal-form` were not covered by `[data-theme="dark"]` rules.
+  3. Exam Screen `.quiz-progress-meta` used `color: var(--navy-900)`, `.progress-track` used `#e2e8f0`, `.option-item` used `background: #fafbfc` / `#f1f5f9` (we had previously styled `.option-btn` instead of `.option-item`), and `.option-item--selected` used `background: #eff6ff; color: var(--navy-900)`.
+- **Fix (`static/css/style.css`, `templates/index.html`, `static/sw.js`)**: Added complete `[data-theme="dark"]` rules for all affected selectors, bumped `style.css?v=14`, and bumped `mcq-chef-shell-v10`.
+- **Verified**: `app.test_client()` confirmed all selectors and `mcq-chef-shell-v10`; live browser visual inspection `NOT TESTED` (`DevToolsActivePort` not active).
+
+## v1.1 Session 4 Polish — Radio Focus Oval & Icon-Only Theme Toggle (2026-11-27)
+- **Radio Fix (`static/css/style.css`)**: Excluded `[type="radio"]` and `[type="checkbox"]` from `.form-field input` (`width: 100%; padding: 10px 12px;`) and `:focus` outline, and added explicit `18px x 18px` sizing + `:focus-visible` ring on `.mode-option input[type="radio"]`.
+- **Icon-Only Theme Toggle (`templates/index.html`, `static/js/app.js`)**: Replaced visible `"Light Mode"` / `"Dark Mode"` text with `#themeToggleIcon` SVG (Sun in Dark Mode, Moon in Light Mode) and dynamic `aria-label` / `title` (`Switch to Light Mode` / `Switch to Dark Mode`).
+- **Cache Versions**: Bumped `style.css?v=15`, `app.js?v=15`, and `mcq-chef-shell-v11` in `static/sw.js`.
+- **Verified**: `app.test_client()` confirmed all updated HTML/CSS/JS/SW assets (`POLISH_ASSETS_PASS`); live browser visual check `NOT TESTED`.

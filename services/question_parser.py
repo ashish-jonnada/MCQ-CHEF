@@ -25,18 +25,39 @@ ANSWER_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Answer key header: "Answer Key", "Answers", "Solutions"
+# Answer key header: "Answer Key", "Answers", "Solutions", "Correct Answers", "Key"
 ANSWER_KEY_HEADER_RE = re.compile(
-    r"^(?:Answer\s+Key|Answers|Solutions)\s*[:\-]?$",
+    r"^(?:Answer\s*Keys?|Correct\s+Answers?|Answers|Solutions|Key)\b(?:\s*[:\-–—].*)?$",
     re.IGNORECASE,
 )
 
-# Answer key entries: "1. A", "Q1: B", "26) C"
+# Answer key entries: "1. A", "Q1: B", "26) (C)", "1 - D", "1 A"
 ANSWER_KEY_PAIR_RE = re.compile(
-    r"(?:Q(?:uestion)?\.?\s*)?(\d{1,4})\s*[.):\-]\s*\(?([A-Da-d])\)?(?=\s|$|[,;])",
+    r"(?:Q(?:uestion)?\.?\s*)?(\d{1,4})(?:\s*[.):\-]\s*|\s+)\(?([A-Da-d])\)?(?=\s|$|[,;])",
     re.IGNORECASE,
 )
 
+# Page-number footer/header lines: "Page 1 of 4", "Page 3"
+PAGE_NUM_LINE_RE = re.compile(r"^Page\s+\d+(?:\s+of\s+\d+)?$", re.IGNORECASE)
+
+
+def _detect_recurring_furniture(pages: list[dict]) -> set[str]:
+    """Identify short non-question/non-option lines that repeat verbatim across >= 2 pages."""
+    if len(pages) < 2:
+        return set()
+    page_line_counts: dict[str, int] = {}
+    for p in pages:
+        seen = {ln.strip() for ln in p["text"].splitlines() if ln.strip()}
+        for ln in seen:
+            if (
+                6 <= len(ln) <= 100
+                and not QUESTION_RE.match(ln)
+                and not INLINE_OPTION_RE.match(ln)
+                and not SECTION_RE.match(ln)
+                and not ANSWER_RE.match(ln)
+            ):
+                page_line_counts[ln] = page_line_counts.get(ln, 0) + 1
+    return {ln for ln, cnt in page_line_counts.items() if cnt >= 2}
 # Option marker anywhere in a line (handles single or multiple options per line)
 INLINE_OPTION_RE = re.compile(
     r"(?:^|\s)\(?([A-Da-d])\s*[).]\s+"
@@ -82,7 +103,10 @@ def _finalize_question(q: dict) -> dict:
         reasons.append(f"Missing option(s): {', '.join(missing_opts)}")
 
     ans = q["correct_answer"].strip().upper()
-    if ans not in ("A", "B", "C", "D"):
+    if q.get("ambiguous_answer"):
+        reasons.append("Conflicting answer key entries")
+        ans = ""
+    elif ans not in ("A", "B", "C", "D"):
         reasons.append("Missing correct answer")
         ans = ""
 
@@ -96,6 +120,7 @@ def _finalize_question(q: dict) -> dict:
         "option_c": q["options"].get("C", "").strip(),
         "option_d": q["options"].get("D", "").strip(),
         "correct_answer": ans,
+        "answer_source": q.get("answer_source", "") if ans else "",
         "source_page": q["source_page"],
         "verification_status": status,
         "verification_reason": "; ".join(reasons),
@@ -108,7 +133,12 @@ def extract_questions_from_pages(pages: list[dict]) -> list[dict]:
     Preserves original wording, options, answers, section headings, and page numbers.
     """
     raw_questions: list[dict] = []
+    recurring_furniture = _detect_recurring_furniture(pages)
     answer_key: dict[str, str] = {}
+    section_answer_keys: dict[tuple[str, str], str] = {}
+    ambiguous_keys: set[str] = set()
+    ambiguous_section_keys: set[tuple[str, str]] = set()
+    key_section = "General"
 
     current_section = "General"
     current_q: Optional[dict] = None
@@ -116,6 +146,7 @@ def extract_questions_from_pages(pages: list[dict]) -> list[dict]:
     in_answer_key = False
     pending_q_num: Optional[str] = None
     pending_q_page: int = 1
+    pending_key_num: Optional[str] = None
 
     def flush_current():
         nonlocal current_q, current_opt
@@ -130,7 +161,7 @@ def extract_questions_from_pages(pages: list[dict]) -> list[dict]:
 
         for raw_line in lines:
             line = raw_line.strip()
-            if not line:
+            if not line or line in recurring_furniture or PAGE_NUM_LINE_RE.match(line):
                 continue
 
             # Check for Answer Key section header
@@ -141,16 +172,50 @@ def extract_questions_from_pages(pages: list[dict]) -> list[dict]:
                 continue
 
             if in_answer_key:
-                # If a new section or full question starts, exit answer key mode
+                # Section-wise answer key support
                 if SECTION_RE.match(line):
-                    in_answer_key = False
-                    current_section = line
+                    key_section = line.strip()
+                    pending_key_num = None
                     continue
                 pairs = ANSWER_KEY_PAIR_RE.findall(line)
                 if pairs:
+                    pending_key_num = None
                     for q_num, ans_letter in pairs:
-                        answer_key[str(q_num)] = ans_letter.upper()
+                        qn = str(q_num)
+                        al = ans_letter.upper()
+                        # Track section-wise key
+                        sk = (key_section, qn)
+                        if sk in section_answer_keys and section_answer_keys[sk] != al:
+                            ambiguous_section_keys.add(sk)
+                        else:
+                            section_answer_keys[sk] = al
+                        # Track global key
+                        if qn in answer_key and answer_key[qn] != al:
+                            ambiguous_keys.add(qn)
+                        else:
+                            answer_key[qn] = al
                     continue
+                # Two-column tabular answer key: question number on one line, option letter on next
+                m_knum = re.match(r"^(?:Q\.?\s*)?(\d{1,4})$", line, re.IGNORECASE)
+                if m_knum:
+                    pending_key_num = m_knum.group(1)
+                    continue
+                m_kopt = re.match(r"^\(?([A-Da-d])\)?$", line)
+                if m_kopt and pending_key_num is not None:
+                    qn = str(pending_key_num)
+                    al = m_kopt.group(1).upper()
+                    pending_key_num = None
+                    sk = (key_section, qn)
+                    if sk in section_answer_keys and section_answer_keys[sk] != al:
+                        ambiguous_section_keys.add(sk)
+                    else:
+                        section_answer_keys[sk] = al
+                    if qn in answer_key and answer_key[qn] != al:
+                        ambiguous_keys.add(qn)
+                    else:
+                        answer_key[qn] = al
+                    continue
+                pending_key_num = None
 
             # Section heading
             if SECTION_RE.match(line):
@@ -185,6 +250,7 @@ def extract_questions_from_pages(pages: list[dict]) -> list[dict]:
             m_ans = ANSWER_RE.match(line)
             if m_ans and current_q is not None:
                 current_q["correct_answer"] = m_ans.group(1).upper()
+                current_q["answer_source"] = "pdf_inline"
                 current_opt = None
                 continue
 
@@ -224,7 +290,18 @@ def extract_questions_from_pages(pages: list[dict]) -> list[dict]:
 
     # Apply any extracted answer key entries for questions missing an inline answer
     for q in raw_questions:
-        if not q["correct_answer"] and q["question_number"] in answer_key:
-            q["correct_answer"] = answer_key[q["question_number"]]
+        if q["correct_answer"]:
+            continue
+        qn = str(q["question_number"])
+        sec = q["section_name"].strip() or "General"
+        sk = (sec, qn)
+        if sk in ambiguous_section_keys or (sk not in section_answer_keys and qn in ambiguous_keys):
+            q["ambiguous_answer"] = True
+        elif sk in section_answer_keys:
+            q["correct_answer"] = section_answer_keys[sk]
+            q["answer_source"] = "pdf_key"
+        elif qn in answer_key:
+            q["correct_answer"] = answer_key[qn]
+            q["answer_source"] = "pdf_key"
 
     return [_finalize_question(q) for q in raw_questions]

@@ -1,6 +1,8 @@
+import json
 import os
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime, timezone
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB_PATH = os.path.join(BASE_DIR, "data", "database.db")
@@ -105,7 +107,78 @@ def init_db():
             );
 
             CREATE INDEX IF NOT EXISTS idx_question_bookmarks_qid ON question_bookmarks(question_id);
+
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                applied_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS question_answers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                question_id INTEGER NOT NULL,
+                answer_option TEXT NOT NULL DEFAULT '',
+                source TEXT NOT NULL DEFAULT 'unknown',
+                verification_status TEXT NOT NULL DEFAULT 'needs_verification',
+                confidence REAL NOT NULL DEFAULT 0.0,
+                metadata_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (question_id) REFERENCES questions(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_question_answers_qid ON question_answers(question_id);
+
+            CREATE TABLE IF NOT EXISTS question_explanations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                question_id INTEGER NOT NULL,
+                source TEXT NOT NULL DEFAULT 'pdf',
+                language TEXT NOT NULL DEFAULT 'en',
+                explanation_text TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'ready',
+                metadata_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(question_id, source, language),
+                FOREIGN KEY (question_id) REFERENCES questions(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_question_explanations_qid ON question_explanations(question_id);
+
+            CREATE TABLE IF NOT EXISTS ai_jobs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                pdf_id INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                total_questions INTEGER NOT NULL DEFAULT 0,
+                processed_questions INTEGER NOT NULL DEFAULT 0,
+                retry_count INTEGER NOT NULL DEFAULT 0,
+                model_name TEXT NOT NULL DEFAULT '',
+                last_error TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                completed_at TEXT NOT NULL DEFAULT '',
+                FOREIGN KEY (pdf_id) REFERENCES pdfs(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_ai_jobs_pdf_status ON ai_jobs(pdf_id, status);
             """
+        )
+
+        # Additive columns on quiz_session_answers for exam result snapshots
+        existing_cols = {
+            r["name"] for r in conn.execute("PRAGMA table_info(quiz_session_answers)").fetchall()
+        }
+        for col_name, col_def in (
+            ("expected_answer", "TEXT NOT NULL DEFAULT ''"),
+            ("answer_source", "TEXT NOT NULL DEFAULT ''"),
+            ("reliability_status", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if col_name not in existing_cols:
+                conn.execute(f"ALTER TABLE quiz_session_answers ADD COLUMN {col_name} {col_def}")
+
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+            (1, "v1.1_answer_explanation_ai_snapshots", datetime.now(timezone.utc).isoformat()),
         )
 
 
@@ -170,3 +243,119 @@ def get_pdf_sections(conn: sqlite3.Connection, pdf_id: int) -> list[dict]:
         sec = r["section_name"] or "General"
         counts[sec] = counts.get(sec, 0) + 1
     return [{"name": name, "count": count} for name, count in counts.items()]
+
+
+VALID_ANSWER_SOURCES = ("pdf_inline", "pdf_key", "manual", "ai_local")
+
+
+def resolve_question_answer(conn: sqlite3.Connection, question_id: int) -> dict:
+    """
+    Deterministic answer resolver.
+    Priority:
+      1. Validated manual answer
+      2. Validated PDF answer (pdf_inline / pdf_key)
+      3. AI-generated provisional answer (ai_local)
+      4. No usable answer -> unverified
+    """
+    rows = conn.execute(
+        "SELECT * FROM question_answers WHERE question_id = ? ORDER BY id ASC",
+        (question_id,),
+    ).fetchall()
+
+    manual_valid = [
+        r for r in rows
+        if r["source"] == "manual" and r["verification_status"] == "verified" and r["answer_option"] in ("A", "B", "C", "D")
+    ]
+    if manual_valid:
+        chosen = manual_valid[-1]
+        return {"answer_option": chosen["answer_option"], "source": "manual", "verification_status": "verified", "confidence": chosen["confidence"]}
+
+    pdf_valid = [
+        r for r in rows
+        if r["source"] in ("pdf_inline", "pdf_key") and r["verification_status"] == "verified" and r["answer_option"] in ("A", "B", "C", "D")
+    ]
+    if pdf_valid:
+        chosen = pdf_valid[-1]
+        return {"answer_option": chosen["answer_option"], "source": chosen["source"], "verification_status": "verified", "confidence": chosen["confidence"]}
+
+    ai_candidates = [
+        r for r in rows
+        if r["source"] == "ai_local" and r["answer_option"] in ("A", "B", "C", "D")
+    ]
+    if ai_candidates:
+        chosen = max(ai_candidates, key=lambda r: (r["confidence"], r["id"]))
+        return {"answer_option": chosen["answer_option"], "source": "ai_local", "verification_status": "needs_verification", "confidence": chosen["confidence"]}
+
+    return {"answer_option": "", "source": "unknown", "verification_status": "needs_verification", "confidence": 0.0}
+
+
+def record_answer_candidate(
+    conn: sqlite3.Connection,
+    question_id: int,
+    answer_option: str,
+    source: str,
+    verification_status: str = "needs_verification",
+    confidence: float = 1.0,
+    metadata: dict | None = None,
+) -> dict:
+    """Store or update an answer candidate without duplicating or overwriting trusted answers."""
+    if source not in VALID_ANSWER_SOURCES:
+        raise ValueError(f"Unsupported answer source: {source}")
+    opt = (answer_option or "").strip().upper()
+    if opt not in ("A", "B", "C", "D", ""):
+        opt = ""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    meta_json = json.dumps(metadata or {})
+
+    existing = conn.execute(
+        "SELECT id FROM question_answers WHERE question_id = ? AND source = ? AND answer_option = ?",
+        (question_id, source, opt),
+    ).fetchone()
+    if existing:
+        conn.execute(
+            """
+            UPDATE question_answers
+            SET verification_status = ?, confidence = ?, metadata_json = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (verification_status, float(confidence), meta_json, now_iso, existing["id"]),
+        )
+    else:
+        conn.execute(
+            """
+            INSERT INTO question_answers (
+                question_id, answer_option, source, verification_status, confidence, metadata_json, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (question_id, opt, source, verification_status, float(confidence), meta_json, now_iso, now_iso),
+        )
+
+    resolved = resolve_question_answer(conn, question_id)
+    if resolved["source"] in ("manual", "pdf_inline", "pdf_key"):
+        conn.execute(
+            "UPDATE questions SET correct_answer = ?, verification_status = ? WHERE id = ?",
+            (resolved["answer_option"], "verified", question_id),
+        )
+    elif resolved["source"] == "ai_local":
+        conn.execute(
+            "UPDATE questions SET correct_answer = ?, verification_status = 'needs_verification' WHERE id = ?",
+            (resolved["answer_option"], question_id),
+        )
+    return resolved
+
+
+def get_ai_eligible_questions(conn: sqlite3.Connection, pdf_id: int | None = None) -> list[dict]:
+    """Return questions missing a validated manual or PDF answer (ready for future Session 6 AI worker)."""
+    where = "WHERE q.pdf_id = ?" if pdf_id else ""
+    params = (pdf_id,) if pdf_id else ()
+    rows = conn.execute(
+        f"SELECT q.* FROM questions q {where} ORDER BY q.id ASC",
+        params,
+    ).fetchall()
+    eligible = []
+    for r in rows:
+        resolved = resolve_question_answer(conn, r["id"])
+        if resolved["source"] not in ("manual", "pdf_inline", "pdf_key"):
+            eligible.append(dict(r))
+    return eligible

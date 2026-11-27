@@ -696,8 +696,42 @@ function renderResultsView(session, questions, answersMap) {
         : "Exam Results"
       : "Learn Mode Results";
   qEls.resultsFilename.textContent = session.pdf_filename || "Question Bank";
-  qEls.resultPercentage.textContent = `${percentage}%`;
-  qEls.resultTotal.textContent = String(total);
+  const sc = session.scoring || null;
+  const pctVal = sc
+    ? (sc.confirmed_score !== null ? sc.confirmed_score : sc.overall_provisional_score)
+    : percentage;
+  const fracText = sc
+    ? (sc.confirmed_score !== null
+        ? `${sc.confirmed_correct} / ${sc.confirmed_total}`
+        : (sc.overall_provisional_score !== null ? `${sc.provisional_correct} / ${sc.provisional_total}` : "0 / 0"))
+    : `${correct} / ${total}`;
+
+  qEls.resultPercentage.textContent = pctVal !== null ? `${pctVal}%` : "N/A";
+  const fracEl = document.getElementById("resultScoreFraction");
+  if (fracEl) fracEl.textContent = fracText;
+  const fillEl = document.getElementById("resultProgressFill");
+  if (fillEl) fillEl.style.width = `${pctVal !== null ? Math.min(100, Math.max(0, pctVal)) : 0}%`;
+
+  const secEl = document.getElementById("resultSecondaryScore");
+  if (secEl) {
+    const notes = [];
+    if (sc && sc.confirmed_score !== sc.overall_provisional_score) {
+      const provStr = sc.overall_provisional_score !== null
+        ? `${sc.overall_provisional_score}% (${sc.provisional_correct}/${sc.provisional_total})`
+        : "N/A";
+      notes.push(`Overall (incl. AI): ${provStr}`);
+    }
+    if (sc && sc.ai_provisional_count > 0) notes.push(`AI-Provisional: ${sc.ai_provisional_count}`);
+    if (sc && sc.unverified_count > 0) notes.push(`Unverified: ${sc.unverified_count}`);
+    if (notes.length > 0) {
+      secEl.textContent = notes.join(" · ");
+      secEl.hidden = false;
+    } else {
+      secEl.hidden = true;
+    }
+  }
+
+  if (qEls.resultTotal) qEls.resultTotal.textContent = String(total);
   qEls.resultCorrect.textContent = String(correct);
   qEls.resultWrong.textContent = String(wrong);
   qEls.resultUnanswered.textContent = String(unanswered);
@@ -729,7 +763,10 @@ function renderResultsView(session, questions, answersMap) {
   questions.forEach((q, idx) => {
     const chosen = answersMap[q.id] || "";
     const isUnanswered = !chosen;
-    const isCorrect = !isUnanswered && q.correct_answer && chosen === q.correct_answer;
+    const rel = q.reliability_status || (q.correct_answer ? "confirmed" : "unverified");
+    const isUnverified = rel === "unverified";
+    const isAi = rel === "ai_provisional";
+    const isCorrect = !isUnverified && !isUnanswered && q.correct_answer && chosen === q.correct_answer;
 
     const opts = [
       { letter: "A", text: q.option_a },
@@ -739,18 +776,26 @@ function renderResultsView(session, questions, answersMap) {
     ];
 
     let badge = `<span class="status-badge status-badge--needs_review">Unanswered</span>`;
-    if (!isUnanswered) {
+    if (isUnverified) {
+      badge = `<span class="status-badge status-badge--needs_review">Unverified</span>`;
+    } else if (!isUnanswered) {
       badge = isCorrect
         ? `<span class="feedback-badge feedback-badge--correct">Correct</span>`
         : `<span class="feedback-badge feedback-badge--incorrect">Incorrect</span>`;
     }
+    const sourceBadge = isAi
+      ? `<span class="status-badge status-badge--needs_review">AI-Provisional</span>`
+      : (isUnverified ? "" : `<span class="status-badge status-badge--processed">Confirmed</span>`);
+    const expHtml = q.explanation
+      ? `<p class="pdf-status-note" style="margin-top: 8px;"><strong>Explanation (${window.escapeHtml(q.explanation_source || "info")}):</strong> ${window.escapeHtml(q.explanation)}</p>`
+      : "";
 
     const card = document.createElement("article");
     card.className = "question-card";
     card.innerHTML = `
       <div class="question-card-top">
         <span class="question-num-badge">#${idx + 1} (Q${window.escapeHtml(q.question_number)})</span>
-        ${badge}
+        <div class="question-meta-right">${sourceBadge}${badge}</div>
       </div>
       <p class="question-text">${window.escapeHtml(q.question_text)}</p>
       <div class="options-grid">
@@ -769,9 +814,10 @@ function renderResultsView(session, questions, answersMap) {
           })
           .join("")}
       </div>
+      ${expHtml}
       <div class="question-footer">
         <span class="answer-tag">
-          Your Answer: ${chosen || "None"} | Correct Answer: ${q.correct_answer || "Not detected"}
+          Your Answer: ${chosen || "None"} | Correct Answer: ${q.correct_answer ? `${window.escapeHtml(q.correct_answer)}${isAi ? " (AI-Provisional)" : ""}` : "Not detected"}
         </span>
       </div>
     `;

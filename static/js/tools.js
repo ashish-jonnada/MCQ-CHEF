@@ -252,11 +252,18 @@ async function loadExamHistory(pdfId) {
     const mins = Math.floor((item.time_taken_seconds || 0) / 60);
     const secs = (item.time_taken_seconds || 0) % 60;
     const dateStr = item.completed_at ? new Date(item.completed_at).toLocaleString() : "";
+    const sc = item.scoring || null;
+    const confLabel = sc
+      ? (sc.confirmed_score !== null ? `${sc.confirmed_score}% (${sc.confirmed_correct}/${sc.confirmed_total})` : "N/A")
+      : `${Math.round(item.score_percentage)}%`;
+    const provLabel = sc && sc.overall_provisional_score !== null
+      ? `${sc.overall_provisional_score}% (${sc.provisional_correct}/${sc.provisional_total})`
+      : "N/A";
     const card = document.createElement("article");
     card.className = "question-card";
     card.innerHTML = `
       <div class="question-card-top">
-        <span class="question-num-badge">Exam #${item.id} (${Math.round(item.score_percentage)}%)</span>
+        <span class="question-num-badge">Exam #${item.id} (Confirmed: ${confLabel})</span>
         <div class="question-meta-right">
           <span class="page-badge">${window.escapeHtml(item.pdf_filename)}</span>
           <span class="status-badge ${item.status === "expired" ? "status-badge--needs_review" : "status-badge--processed"}">
@@ -266,6 +273,8 @@ async function loadExamHistory(pdfId) {
       </div>
       <div class="pdf-meta">
         <span>Total: ${item.total_questions}</span>
+        <span>Confirmed: ${confLabel}</span>
+        <span>Overall (incl. AI): ${provLabel}</span>
         <span>Correct: ${item.score_correct}</span>
         <span>Wrong: ${item.score_wrong}</span>
         <span>Unanswered: ${item.score_unanswered}</span>

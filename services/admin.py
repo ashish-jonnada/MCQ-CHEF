@@ -51,7 +51,7 @@ def compute_analytics(conn: sqlite3.Connection, pdf_id: int | None = None) -> di
                 COUNT(DISTINCT CASE WHEN qsa.selected_option != '' THEN qsa.question_id END) AS unique_q,
                 COALESCE(SUM(CASE WHEN qsa.selected_option != '' THEN 1 ELSE 0 END), 0) AS attempted,
                 COALESCE(SUM(CASE WHEN qsa.selected_option != '' AND q.correct_answer != '' AND qsa.selected_option = q.correct_answer THEN 1 ELSE 0 END), 0) AS correct,
-                COALESCE(SUM(CASE WHEN qsa.selected_option != '' AND (q.correct_answer = '' OR qsa.selected_option != q.correct_answer) THEN 1 ELSE 0 END), 0) AS wrong
+                COALESCE(SUM(CASE WHEN qsa.selected_option != '' AND q.correct_answer != '' AND qsa.selected_option != q.correct_answer THEN 1 ELSE 0 END), 0) AS wrong
             FROM quiz_session_answers qsa
             JOIN quiz_sessions qs ON qs.id = qsa.session_id
             JOIN questions q ON q.id = qsa.question_id
@@ -84,6 +84,23 @@ def compute_analytics(conn: sqlite3.Connection, pdf_id: int | None = None) -> di
             result["average_score"] = round(sum(scores) / len(scores), 1) if scores else 0.0
             result["latest_score"] = round(scores[-1], 1) if scores else 0.0
             result["score_improvement"] = round(scores[-1] - scores[0], 1) if len(scores) >= 2 else None
+            # Distinguish confirmed vs provisional exam performance from snapshots
+            snap_rows = conn.execute(
+                f"""
+                SELECT qsa.session_id, qsa.selected_option, qsa.expected_answer, qsa.reliability_status
+                FROM quiz_session_answers qsa
+                JOIN quiz_sessions qs ON qs.id = qsa.session_id
+                WHERE qs.mode = 'exam' AND qs.status IN ('completed', 'expired'){' AND qs.pdf_id = ?' if pdf_id else ''}
+                """,
+                pdf_params,
+            ).fetchall()
+            conf_tot = sum(1 for r in snap_rows if r["reliability_status"] == "confirmed")
+            conf_cor = sum(1 for r in snap_rows if r["reliability_status"] == "confirmed" and r["selected_option"] == r["expected_answer"] and r["expected_answer"] != "")
+            ai_tot = sum(1 for r in snap_rows if r["reliability_status"] == "ai_provisional")
+            ai_cor = sum(1 for r in snap_rows if r["reliability_status"] == "ai_provisional" and r["selected_option"] == r["expected_answer"] and r["expected_answer"] != "")
+            result["confirmed_accuracy"] = round((conf_cor / conf_tot) * 100, 1) if conf_tot > 0 else None
+            prov_tot = conf_tot + ai_tot
+            result["provisional_accuracy"] = round(((conf_cor + ai_cor) / prov_tot) * 100, 1) if prov_tot > 0 else None
         return result
 
     learn_stats = mode_stats("learn")
@@ -105,7 +122,7 @@ def compute_analytics(conn: sqlite3.Connection, pdf_id: int | None = None) -> di
             COUNT(DISTINCT q.id) AS total_questions,
             COUNT(CASE WHEN qsa.selected_option != '' THEN 1 END) AS attempted,
             COUNT(CASE WHEN qsa.selected_option != '' AND q.correct_answer != '' AND qsa.selected_option = q.correct_answer THEN 1 END) AS correct,
-            COUNT(CASE WHEN qsa.selected_option != '' AND (q.correct_answer = '' OR qsa.selected_option != q.correct_answer) THEN 1 END) AS wrong
+            COUNT(CASE WHEN qsa.selected_option != '' AND q.correct_answer != '' AND qsa.selected_option != q.correct_answer THEN 1 END) AS wrong
         FROM questions q
         JOIN pdfs p ON p.id = q.pdf_id
         LEFT JOIN quiz_session_answers qsa ON qsa.question_id = q.id

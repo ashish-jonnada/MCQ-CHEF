@@ -68,9 +68,15 @@
 
 ## 5. Planned Future Milestones
 
-### V1.1 (Next)
-- **Live Browser & Mobile QA**: Manual Chrome / Android LAN HTTPS click-through for delete confirmation/cancellation, Learning Tools, Analytics, and Backup Restore UI.
-- **Extraction Refinements**: Edge-case improvements for complex multi-column PDFs.
+### V1.1 (Approved — Sessions 0–7)
+- **Session 0 — Technical Validation & Planning (Completed)**: Validated SQLite schema, exam snapshots, hardware (`14 GiB` RAM, `RTX 3050 4 GiB` VRAM), sequential single-model Ollama feasibility, and data-safety plan.
+- **Session 1 — Live QA and Regression Verification (Next)**: Live browser/mobile QA for Dashboard delete modal, Learning Tools, Analytics, and Backup & Restore UI.
+- **Session 2 — Database Migrations & Exam Snapshots (Completed)**: Implemented additive migrations (`schema_migrations` v1, `question_answers`, `question_explanations`, `ai_jobs`, and `quiz_session_answers` snapshot columns) in `services/db.py`; validated on isolated DB copy.
+- **Session 3 — Fair Scoring & Answer Management (Completed)**: Implemented `question_answers` candidate tracking, deterministic `resolve_question_answer()` priority (`manual` > `pdf_*` > `ai_local`), full-PDF/section-wise/conflict-safe answer-key parsing, and `get_ai_eligible_questions()`.
+- **Session 4 — Exam Integrity & Dual Scoring (Completed)**: Implemented immutable `quiz_session_answers` submission snapshots, Confirmed vs. Overall Provisional dual scoring, Results & Exam History UI badges/explanations, and Analytics compatibility.
+- **Session 5 — PDF Extraction Improvements (Next)**: Cross-page question continuation, section heading refinements, and OCR tuning.
+- **Session 6 — Local AI Background Worker (Ollama)**: Single-model sequential queue, adaptive batching, immediate per-question commits, restart recovery, and separate low-confidence vs. runtime retry logic.
+- **Session 7 — V1.1 Integration Testing & Release**: Full regression, DB integrity check, and `v1.1.0` private release.
 
 ### V2.0 (Long-Term)
 - Multi-user / authentication support (if ever deployed beyond personal LAN).

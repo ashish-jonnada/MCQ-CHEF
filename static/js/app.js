@@ -869,3 +869,37 @@ window.escapeHtml = escapeHtml;
 
 // Initial load
 loadPdfs();
+
+// Theme toggle (Dark default, persisted in localStorage)
+const THEME_STORAGE_KEY = "mcq-chef-theme";
+function applyTheme(theme) {
+  const active = theme === "light" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", active);
+  localStorage.setItem(THEME_STORAGE_KEY, active);
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute("content", active === "dark" ? "#111318" : "#0b1324");
+  const btn = document.getElementById("themeToggleBtn");
+  const icon = document.getElementById("themeToggleIcon");
+  const tip = active === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode";
+  if (btn) {
+    btn.setAttribute("aria-label", tip);
+    btn.setAttribute("title", tip);
+  }
+  if (icon) {
+    icon.innerHTML = active === "dark"
+      ? '<circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path>'
+      : '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>';
+  }
+}
+
+(function initTheme() {
+  const saved = localStorage.getItem(THEME_STORAGE_KEY) || "dark";
+  applyTheme(saved);
+  const btn = document.getElementById("themeToggleBtn");
+  if (btn) {
+    btn.addEventListener("click", () => {
+      const curr = document.documentElement.getAttribute("data-theme") || "dark";
+      applyTheme(curr === "dark" ? "light" : "dark");
+    });
+  }
+})();

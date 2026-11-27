@@ -855,7 +855,7 @@ body {
   color: var(--navy-900);
 }
 
-.form-field input,
+.form-field input:not([type="radio"]):not([type="checkbox"]),
 .form-field textarea,
 .form-field select {
   width: 100%;
@@ -868,7 +868,7 @@ body {
   background: var(--bg-card);
 }
 
-.form-field input:focus,
+.form-field input:not([type="radio"]):not([type="checkbox"]):focus,
 .form-field textarea:focus,
 .form-field select:focus {
   outline: 2px solid var(--gold-500);
@@ -939,6 +939,20 @@ body {
   border-radius: 10px;
   cursor: pointer;
   background: #fafbfc;
+}
+
+.mode-option input[type="radio"] {
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  flex-shrink: 0;
+  accent-color: var(--gold-500);
+  cursor: pointer;
+}
+
+.mode-option input[type="radio"]:focus-visible {
+  outline: 2px solid var(--gold-500);
+  outline-offset: 2px;
 }
 
 .mode-option:has(input:checked) {
@@ -1573,4 +1587,235 @@ body {
   .form-grid-2 {
     grid-template-columns: 1fr;
   }
+}
+
+/* Compact Exam Results Hero & Metrics */
+.results-score-hero {
+  margin-top: 16px;
+  padding: 16px 18px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg-page);
+}
+
+.results-score-main {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.results-score-pct {
+  font-size: 2rem;
+  line-height: 1.1;
+  color: var(--navy-900);
+}
+
+.results-score-frac {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.results-progress-track {
+  margin-top: 10px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.results-progress-fill {
+  height: 100%;
+  background: var(--gold-500);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.results-secondary-note {
+  margin: 10px 0 0;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.results-compact-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.results-time-meta {
+  margin: 10px 0 0;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+/* Application-wide Dark Mode (Charcoal / Obsidian) */
+[data-theme="dark"] {
+  --bg-page: #111318;
+  --bg-card: #1a1d24;
+  --border: #2e3444;
+  --text-main: #e5e7eb;
+  --text-muted: #9ca3af;
+  --gold-100: #292312;
+  --success-bg: #0f2922;
+  --success-text: #6ee7b7;
+  --warn-bg: #2a2110;
+  --warn-text: #fcd34d;
+  --danger-bg: #2c1517;
+  --danger-text: #fca5a5;
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.45);
+  color-scheme: dark;
+}
+
+[data-theme="dark"] h1,
+[data-theme="dark"] h2,
+[data-theme="dark"] h3,
+[data-theme="dark"] .stat-value,
+[data-theme="dark"] .upload-zone-copy strong,
+[data-theme="dark"] .quiz-progress-meta,
+[data-theme="dark"] .form-field label,
+[data-theme="dark"] .filter-group label,
+[data-theme="dark"] .mode-option strong,
+[data-theme="dark"] .toggle-check,
+[data-theme="dark"] .pdf-filename,
+[data-theme="dark"] .question-text,
+[data-theme="dark"] .section-group-title,
+[data-theme="dark"] .results-score-pct,
+[data-theme="dark"] .metric-pill strong,
+[data-theme="dark"] .resume-item-info strong,
+[data-theme="dark"] .modal-card h3 {
+  color: #f3f4f6;
+}
+
+[data-theme="dark"] .upload-zone-copy span,
+[data-theme="dark"] .mode-option span,
+[data-theme="dark"] .stat-label,
+[data-theme="dark"] .metric-label,
+[data-theme="dark"] .section-subtitle,
+[data-theme="dark"] .preview-status-msg {
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .upload-zone {
+  background-color: var(--bg-card);
+  border-color: #3b4254;
+}
+
+[data-theme="dark"] .upload-zone:hover,
+[data-theme="dark"] .upload-zone.is-dragover {
+  background-color: #232836;
+  border-color: var(--gold-500);
+}
+
+[data-theme="dark"] .progress-track {
+  background-color: #2e3444;
+}
+
+[data-theme="dark"] .mode-option {
+  background-color: #20242e;
+  border-color: #2e3444;
+  color: #e5e7eb;
+}
+
+[data-theme="dark"] .mode-option:has(input:checked) {
+  background-color: #1e2a45;
+  border-color: var(--gold-500);
+}
+
+[data-theme="dark"] .btn-outline {
+  color: #e5e7eb;
+  border-color: #3b4254;
+  background-color: #20242e;
+}
+
+[data-theme="dark"] .btn-outline:hover:not(:disabled) {
+  background-color: #2a2f3d;
+  border-color: var(--gold-500);
+}
+
+[data-theme="dark"] .topbar .btn-outline {
+  color: #f3f4f6;
+  background-color: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+[data-theme="dark"] .topbar .btn-outline:hover:not(:disabled) {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+[data-theme="dark"] .btn-navy {
+  background-color: #263b66;
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .btn-navy:hover:not(:disabled) {
+  background-color: #324c82;
+}
+
+[data-theme="dark"] .select-input,
+[data-theme="dark"] .text-input,
+[data-theme="dark"] textarea.text-input,
+[data-theme="dark"] .modal-form select,
+[data-theme="dark"] .modal-form input[type="text"],
+[data-theme="dark"] .modal-form textarea {
+  background-color: #14171d;
+  color: #e5e7eb;
+  border-color: #333a4a;
+}
+
+[data-theme="dark"] .mgmt-option-item,
+[data-theme="dark"] .option-item,
+[data-theme="dark"] .option-btn,
+[data-theme="dark"] .metric-pill,
+[data-theme="dark"] .resume-item,
+[data-theme="dark"] .nav-item,
+[data-theme="dark"] .nav-q-btn,
+[data-theme="dark"] .upload-dropzone {
+  background-color: #20242e;
+  border-color: #2e3444;
+  color: #e5e7eb;
+}
+
+[data-theme="dark"] .option-item:hover:not(:disabled),
+[data-theme="dark"] .option-btn:hover:not(:disabled),
+[data-theme="dark"] .nav-q-btn:hover:not(:disabled) {
+  background-color: #282d3a;
+  border-color: var(--gold-500);
+}
+
+[data-theme="dark"] .option-item:disabled,
+[data-theme="dark"] .option-btn:disabled {
+  opacity: 0.78;
+}
+
+[data-theme="dark"] .option-item--selected {
+  background-color: #1e2a45;
+  border-color: var(--gold-500);
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .nav-q-btn--current {
+  outline: 2px solid var(--gold-500);
+}
+
+[data-theme="dark"] .option-item--correct,
+[data-theme="dark"] .option-btn--correct {
+  background-color: var(--success-bg);
+  color: var(--success-text);
+  border-color: #10b981;
+}
+
+[data-theme="dark"] .option-item--incorrect,
+[data-theme="dark"] .option-btn--incorrect {
+  background-color: var(--danger-bg);
+  color: var(--danger-text);
+  border-color: #ef4444;
+}
+
+[data-theme="dark"] .site-footer {
+  background-color: #14171d;
+  border-top-color: var(--border);
+  color: var(--text-muted);
 }

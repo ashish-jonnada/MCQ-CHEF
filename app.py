@@ -15,7 +15,14 @@ from services.admin import (
     list_db_backups,
     restore_db_backup,
 )
-from services.db import get_db, get_pdf_sections, init_db, sync_pdf_stats
+from services.db import (
+    get_db,
+    get_pdf_sections,
+    init_db,
+    record_answer_candidate,
+    resolve_question_answer,
+    sync_pdf_stats,
+)
 from services.pdf_parser import extract_pdf_pages
 from services.question_parser import extract_questions_from_pages
 
@@ -284,16 +291,16 @@ def upload_pdfs():
                 pdf_id = cursor.lastrowid
 
                 if questions:
-                    conn.executemany(
-                        """
-                        INSERT INTO questions (
-                            pdf_id, question_number, section_name, question_text,
-                            option_a, option_b, option_c, option_d,
-                            correct_answer, source_page, verification_status, verification_reason
-                        )
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        [
+                    for q in questions:
+                        cur = conn.execute(
+                            """
+                            INSERT INTO questions (
+                                pdf_id, question_number, section_name, question_text,
+                                option_a, option_b, option_c, option_d,
+                                correct_answer, source_page, verification_status, verification_reason
+                            )
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
                             (
                                 pdf_id,
                                 q["question_number"],
@@ -307,10 +314,17 @@ def upload_pdfs():
                                 q["source_page"],
                                 q["verification_status"],
                                 q["verification_reason"],
+                            ),
+                        )
+                        if q.get("answer_source") and q["correct_answer"]:
+                            record_answer_candidate(
+                                conn,
+                                cur.lastrowid,
+                                q["correct_answer"],
+                                q["answer_source"],
+                                q["verification_status"],
+                                confidence=1.0,
                             )
-                            for q in questions
-                        ],
-                    )
 
             results.append(
                 {
@@ -468,6 +482,15 @@ def update_question(question_id: int):
                 question_id,
             ),
         )
+        if correct_answer in ("A", "B", "C", "D"):
+            record_answer_candidate(
+                conn,
+                question_id,
+                correct_answer,
+                "manual",
+                "verified",
+                confidence=1.0,
+            )
         pdf_stats = sync_pdf_stats(conn, existing["pdf_id"])
         updated_q = dict(
             conn.execute("SELECT * FROM questions WHERE id = ?", (question_id,)).fetchone()
@@ -498,6 +521,15 @@ def update_question_verification(question_id: int):
             "UPDATE questions SET verification_status = ?, verification_reason = ? WHERE id = ?",
             (status, reason, question_id),
         )
+        if correct_answer in ("A", "B", "C", "D"):
+            record_answer_candidate(
+                conn,
+                question_id,
+                correct_answer,
+                "manual",
+                "verified",
+                confidence=1.0,
+            )
         pdf_stats = sync_pdf_stats(conn, existing["pdf_id"])
         updated_q = dict(
             conn.execute("SELECT * FROM questions WHERE id = ?", (question_id,)).fetchone()
@@ -591,7 +623,12 @@ def _load_session_questions_and_answers(conn, session_row, reveal_answers: bool 
     ordered_questions = [q_by_id[qid] for qid in q_ids if qid in q_by_id]
 
     ans_rows = conn.execute(
-        "SELECT question_id, selected_option, is_flagged, answered_at FROM quiz_session_answers WHERE session_id = ?",
+        """
+        SELECT question_id, selected_option, is_flagged, answered_at,
+               expected_answer, answer_source, reliability_status
+        FROM quiz_session_answers
+        WHERE session_id = ?
+        """,
         (session_row["id"],),
     ).fetchall()
     answers = {
@@ -599,10 +636,118 @@ def _load_session_questions_and_answers(conn, session_row, reveal_answers: bool 
             "selected_option": r["selected_option"],
             "is_flagged": bool(r["is_flagged"]),
             "answered_at": r["answered_at"],
+            "expected_answer": r["expected_answer"] or "",
+            "answer_source": r["answer_source"] or "",
+            "reliability_status": r["reliability_status"] or "",
         }
         for r in ans_rows
     }
+
+    if reveal_answers:
+        exp_rows = conn.execute(
+            f"""
+            SELECT question_id, source, explanation_text
+            FROM question_explanations
+            WHERE question_id IN ({placeholders}) AND status = 'ready' AND explanation_text != ''
+            """,
+            q_ids,
+        ).fetchall()
+        exp_map = {}
+        for er in exp_rows:
+            exp_map.setdefault(er["question_id"], {})[er["source"]] = er["explanation_text"]
+
+        is_closed_exam = session_row["mode"] == "exam" and session_row["status"] in ("completed", "expired")
+        for item in ordered_questions:
+            qid = item["id"]
+            ans_meta = answers.get(str(qid))
+            if is_closed_exam and ans_meta and ans_meta["reliability_status"]:
+                item["correct_answer"] = ans_meta["expected_answer"]
+                item["answer_source"] = ans_meta["answer_source"]
+                item["reliability_status"] = ans_meta["reliability_status"]
+            else:
+                _, src, rel = _resolve_effective_answer(conn, item)
+                item["answer_source"] = src
+                item["reliability_status"] = rel
+            exps = exp_map.get(qid, {})
+            item["explanation"] = exps.get("pdf") or exps.get("ai_local") or ""
+            item["explanation_source"] = "pdf" if exps.get("pdf") else ("ai_local" if exps.get("ai_local") else "")
+
     return ordered_questions, answers
+
+
+def _resolve_effective_answer(conn, q: dict) -> tuple[str, str, str]:
+    """Return (expected_answer, answer_source, reliability_status) for a question."""
+    resolved = resolve_question_answer(conn, q["id"])
+    src = resolved["source"]
+    ans = resolved["answer_option"]
+    if src in ("manual", "pdf_inline", "pdf_key") and ans in ("A", "B", "C", "D"):
+        return ans, src, "confirmed"
+    if src == "ai_local" and ans in ("A", "B", "C", "D"):
+        return ans, "ai_local", "ai_provisional"
+    if q.get("correct_answer") in ("A", "B", "C", "D") and q.get("verification_status") == "verified":
+        return q["correct_answer"], "pdf_legacy", "confirmed"
+    return "", "unknown", "unverified"
+
+
+def _compute_session_dual_scores(conn, session_row, questions: list[dict], answers: dict) -> dict:
+    """Compute confirmed and overall provisional dual scores using snapshots when present."""
+    confirmed_total = 0
+    confirmed_correct = 0
+    ai_total = 0
+    ai_correct = 0
+    unverified_total = 0
+    wrong = 0
+    unanswered = 0
+    is_closed = session_row["status"] in ("completed", "expired")
+
+    for q in questions:
+        ans_entry = answers.get(str(q["id"]))
+        chosen = ans_entry["selected_option"] if ans_entry else ""
+        if is_closed and ans_entry and ans_entry.get("reliability_status"):
+            expected = ans_entry["expected_answer"]
+            rel = ans_entry["reliability_status"]
+        else:
+            expected, _, rel = _resolve_effective_answer(conn, q)
+
+        if rel == "confirmed":
+            confirmed_total += 1
+            if not chosen:
+                unanswered += 1
+            elif chosen == expected:
+                confirmed_correct += 1
+            else:
+                wrong += 1
+        elif rel == "ai_provisional":
+            ai_total += 1
+            if not chosen:
+                unanswered += 1
+            elif chosen == expected:
+                ai_correct += 1
+            else:
+                wrong += 1
+        else:
+            unverified_total += 1
+            if not chosen:
+                unanswered += 1
+
+    prov_total = confirmed_total + ai_total
+    prov_correct = confirmed_correct + ai_correct
+    confirmed_score = round((confirmed_correct / confirmed_total) * 100, 1) if confirmed_total > 0 else None
+    overall_provisional_score = round((prov_correct / prov_total) * 100, 1) if prov_total > 0 else None
+
+    return {
+        "confirmed_correct": confirmed_correct,
+        "confirmed_total": confirmed_total,
+        "confirmed_score": confirmed_score,
+        "provisional_correct": prov_correct,
+        "provisional_total": prov_total,
+        "overall_provisional_score": overall_provisional_score,
+        "ai_provisional_count": ai_total,
+        "unverified_count": unverified_total,
+        "correct": prov_correct,
+        "wrong": wrong,
+        "unanswered": unanswered,
+    }
 
 
 def _finalize_session_in_db(conn, session_id: int, final_status: str = "completed") -> dict:
@@ -611,22 +756,49 @@ def _finalize_session_in_db(conn, session_id: int, final_status: str = "complete
         return dict(session_row)
 
     questions, answers = _load_session_questions_and_answers(conn, session_row, reveal_answers=True)
-    total = len(questions)
-    correct = 0
-    wrong = 0
-    unanswered = 0
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    # Persist immutable answer snapshots on exam/session finalization
     for q in questions:
+        expected, src, rel = _resolve_effective_answer(conn, q)
         ans_entry = answers.get(str(q["id"]))
         chosen = ans_entry["selected_option"] if ans_entry else ""
-        if not chosen:
-            unanswered += 1
-        elif q["correct_answer"] and chosen == q["correct_answer"]:
-            correct += 1
+        is_flagged = 1 if (ans_entry and ans_entry["is_flagged"]) else 0
+        answered_at = ans_entry["answered_at"] if ans_entry else ""
+        conn.execute(
+            """
+            INSERT INTO quiz_session_answers (
+                session_id, question_id, selected_option, is_flagged, answered_at,
+                expected_answer, answer_source, reliability_status
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(session_id, question_id) DO UPDATE SET
+                expected_answer = excluded.expected_answer,
+                answer_source = excluded.answer_source,
+                reliability_status = excluded.reliability_status
+            """,
+            (session_id, q["id"], chosen, is_flagged, answered_at, expected, src, rel),
+        )
+        if str(q["id"]) in answers:
+            answers[str(q["id"])]["expected_answer"] = expected
+            answers[str(q["id"])]["answer_source"] = src
+            answers[str(q["id"])]["reliability_status"] = rel
         else:
-            wrong += 1
+            answers[str(q["id"])] = {
+                "selected_option": "",
+                "is_flagged": False,
+                "answered_at": "",
+                "expected_answer": expected,
+                "answer_source": src,
+                "reliability_status": rel,
+            }
 
-    pct = round((correct / total) * 100, 1) if total > 0 else 0.0
-    now_iso = datetime.now(timezone.utc).isoformat()
+    scores = _compute_session_dual_scores(conn, {"status": final_status}, questions, answers)
+    legacy_pct = (
+        scores["confirmed_score"]
+        if scores["confirmed_score"] is not None
+        else (scores["overall_provisional_score"] if scores["overall_provisional_score"] is not None else 0.0)
+    )
     conn.execute(
         """
         UPDATE quiz_sessions
@@ -634,7 +806,17 @@ def _finalize_session_in_db(conn, session_id: int, final_status: str = "complete
             score_correct = ?, score_wrong = ?, score_unanswered = ?, score_percentage = ?
         WHERE id = ?
         """,
-        (final_status, now_iso, now_iso, now_iso, correct, wrong, unanswered, pct, session_id),
+        (
+            final_status,
+            now_iso,
+            now_iso,
+            now_iso,
+            scores["correct"],
+            scores["wrong"],
+            scores["unanswered"],
+            legacy_pct,
+            session_id,
+        ),
     )
     return dict(conn.execute("SELECT * FROM quiz_sessions WHERE id = ?", (session_id,)).fetchone())
 
@@ -670,6 +852,11 @@ def _serialize_session(conn, session_row) -> dict:
     item["answered_count"] = ans_stats["answered_count"] or 0
     item["flagged_count"] = ans_stats["flagged_count"] or 0
     item["unanswered_count"] = max(0, item["total_questions"] - item["answered_count"])
+    if item["status"] in ("completed", "expired"):
+        questions, answers = _load_session_questions_and_answers(conn, item, reveal_answers=True)
+        item["scoring"] = _compute_session_dual_scores(conn, item, questions, answers)
+    else:
+        item["scoring"] = None
     return item
 
 

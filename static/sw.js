@@ -1,10 +1,10 @@
-const CACHE_NAME = "mcq-chef-shell-v7";
+const CACHE_NAME = "mcq-chef-shell-v11";
 const SHELL_ASSETS = [
   "/",
-  "/static/css/style.css?v=12",
-  "/static/js/app.js?v=13",
-  "/static/js/quiz.js?v=9",
-  "/static/js/tools.js?v=7",
+  "/static/css/style.css?v=15",
+  "/static/js/app.js?v=15",
+  "/static/js/quiz.js?v=11",
+  "/static/js/tools.js?v=8",
   "/static/js/analytics.js?v=2",
   "/static/js/pwa.js?v=2",
   "/manifest.webmanifest",

@@ -1,6 +1,7 @@
 # MCQ-CHEF — Current State
 
-- **Last Completed Session**: Session 2 — PDF-wise Analytics (2026-11-26)
+- **Last Completed Session**: `v1.0.0` Private Release (`944a39c` on `main`) & `v1.1` Planning Approved (2026-11-27)
+- **Git Branch & Status**: `develop` (`3316e65` + pending v1.1 documentation updates); `main` at `944a39c` (`v1.0.0`).
 - **Application Version**: v2.0-dev (V1.0 release track)
 - **Database (`data/database.db`)**:
   - Tables: `pdfs`, `questions`, `quiz_sessions`, `quiz_session_answers`, `question_bookmarks`
@@ -26,4 +27,4 @@
 - **Known Open Items**:
   - Live Chrome UI click-through for Session 2 needs manual verification (browser subagent lacked active Chrome remote debugging `DevToolsActivePort`).
   - Direct PDF-card links to Learning Tools / Analytics on Dashboard are planned in Session 3.
-- **Exact Next Task**: **Session 4, Phase 4.5 (Push & Tag `v1.0.0`)** — Initial commit `944a39c` created on `main` and `develop` checked out; awaiting user approval before pushing or tagging `v1.0.0`.
+- **Exact Next Task**: **v1.1 Session 4 Live Testing / Session 5** — Radio oval fix & icon-only theme toggle (`style.css?v=15`, `app.js?v=15`, `mcq-chef-shell-v11`) applied; awaiting user's manual approval before Session 5.
