@@ -1,9 +1,9 @@
-const CACHE_NAME = "mcq-chef-shell-v11";
+const CACHE_NAME = "mcq-chef-shell-v13";
 const SHELL_ASSETS = [
   "/",
-  "/static/css/style.css?v=15",
+  "/static/css/style.css?v=16",
   "/static/js/app.js?v=15",
-  "/static/js/quiz.js?v=11",
+  "/static/js/quiz.js?v=13",
   "/static/js/tools.js?v=8",
   "/static/js/analytics.js?v=2",
   "/static/js/pwa.js?v=2",

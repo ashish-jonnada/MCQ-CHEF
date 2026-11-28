@@ -404,10 +404,16 @@ function renderPracticeNavigator() {
   quizState.questions.forEach((q, idx) => {
     const btn = document.createElement("button");
     btn.type = "button";
+    const hasAns = Boolean(quizState.answers[q.id]);
+    const isMarked = quizState.markedForReview.has(q.id);
     let cls = "nav-q-btn";
-    if (quizState.markedForReview.has(q.id)) cls += " nav-q-btn--review";
-    else if (quizState.answers[q.id]) cls += " nav-q-btn--answered";
-    if (idx === quizState.currentIndex) cls += " nav-q-btn--current";
+    if (hasAns && isMarked) cls += " nav-q-btn--answered-review";
+    else if (isMarked) cls += " nav-q-btn--review";
+    else if (hasAns) cls += " nav-q-btn--answered";
+    if (idx === quizState.currentIndex) {
+      cls += " nav-q-btn--current";
+      btn.setAttribute("aria-current", "step");
+    }
     btn.className = cls;
     btn.textContent = String(idx + 1);
     btn.addEventListener("click", () => {
@@ -460,18 +466,27 @@ function renderPracticeQuestion() {
   ];
 
   let feedbackHtml = "";
+  let explanationHtml = "";
   if (isAnswered) {
     if (q.correct_answer) {
       const correctText = getOptionText(q, q.correct_answer);
-      const expl = q.explanation ? ` — ${window.escapeHtml(q.explanation)}` : "";
       feedbackHtml = `
         <span class="feedback-badge ${isCorrect ? "feedback-badge--correct" : "feedback-badge--incorrect"}">
           ${isCorrect ? "Correct!" : "Incorrect!"}
         </span>
-        <span class="answer-tag">Correct Answer: ${window.escapeHtml(q.correct_answer)}) ${window.escapeHtml(correctText)}${expl}</span>
+        <span class="answer-tag">Correct Answer: ${window.escapeHtml(q.correct_answer)}) ${window.escapeHtml(correctText)}</span>
       `;
     } else {
       feedbackHtml = `<span class="answer-tag">Correct Answer: Not detected</span>`;
+    }
+    if (q.explanation) {
+      const srcLabel = q.explanation_source === "pdf" ? "PDF" : (q.explanation_source === "ai_local" ? "AI" : "");
+      const srcBadge = srcLabel ? `<span class="page-badge">${srcLabel}</span>` : "";
+      explanationHtml = `
+        <p class="pdf-status-note" style="margin-top: 10px;">
+          <strong>Explanation:</strong> ${srcBadge} ${window.escapeHtml(q.explanation)}
+        </p>
+      `;
     }
   }
 
@@ -508,6 +523,7 @@ function renderPracticeQuestion() {
     <div class="question-footer">
       <div class="question-footer-left">${feedbackHtml}</div>
     </div>
+    ${explanationHtml}
   `;
 
   if (!isAnswered) {
@@ -565,7 +581,11 @@ function renderExamQuestion() {
     qEls.examProgressBar.style.width = `${total > 0 ? Math.round((answeredCount / total) * 100) : 0}%`;
   }
   qEls.examPrevBtn.disabled = idx === 0;
-  qEls.examNextBtn.disabled = idx === total - 1;
+  const isLast = idx === total - 1;
+  qEls.examNextBtn.disabled = false;
+  qEls.examNextBtn.textContent = isLast ? "Submit Exam" : "Next \u2192";
+  qEls.examNextBtn.classList.toggle("btn-gold", isLast);
+  qEls.examNextBtn.classList.toggle("btn-navy", !isLast);
   qEls.examMarkReviewBtn.textContent = isMarked ? "Unmark Review" : "Mark for Review";
   if (qEls.examClearBtn) {
     qEls.examClearBtn.disabled = !selectedLetter;
@@ -629,7 +649,10 @@ function renderExamNavigator() {
     if (hasAns && isMarked) cls += " nav-q-btn--answered-review";
     else if (isMarked) cls += " nav-q-btn--review";
     else if (hasAns) cls += " nav-q-btn--answered";
-    if (idx === quizState.currentIndex) cls += " nav-q-btn--current";
+    if (idx === quizState.currentIndex) {
+      cls += " nav-q-btn--current";
+      btn.setAttribute("aria-current", "step");
+    }
     btn.className = cls;
     btn.textContent = String(idx + 1);
     btn.addEventListener("click", () => {
@@ -901,6 +924,8 @@ qEls.examNextBtn.addEventListener("click", () => {
     quizState.currentIndex += 1;
     persistQuestionPosition(quizState.currentIndex);
     renderExamQuestion();
+  } else {
+    qEls.submitExamBtn.click();
   }
 });
 

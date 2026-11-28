@@ -15,11 +15,13 @@ from services.admin import (
     list_db_backups,
     restore_db_backup,
 )
+from services.ai_worker import enqueue_ai_job, start_worker
 from services.db import (
     get_db,
     get_pdf_sections,
     init_db,
     record_answer_candidate,
+    record_question_explanation,
     resolve_question_answer,
     sync_pdf_stats,
 )
@@ -169,6 +171,11 @@ def upload_pdfs():
         orig_name = file.filename or ""
         safe_name = secure_filename(orig_name)
         if not safe_name or not safe_name.lower().endswith(".pdf"):
+            try:
+                enqueue_ai_job(pdf_id)
+            except Exception:
+                pass
+
             results.append(
                 {
                     "filename": orig_name or "unknown",
@@ -179,6 +186,11 @@ def upload_pdfs():
             continue
 
         if not _is_valid_pdf_bytes(file.stream):
+            try:
+                enqueue_ai_job(pdf_id)
+            except Exception:
+                pass
+
             results.append(
                 {
                     "filename": orig_name,
@@ -193,6 +205,11 @@ def upload_pdfs():
         file.stream.seek(0)
 
         if file_size == 0:
+            try:
+                enqueue_ai_job(pdf_id)
+            except Exception:
+                pass
+
             results.append(
                 {
                     "filename": orig_name,
@@ -203,6 +220,11 @@ def upload_pdfs():
             continue
 
         if file_size > MAX_FILE_SIZE_BYTES:
+            try:
+                enqueue_ai_job(pdf_id)
+            except Exception:
+                pass
+
             results.append(
                 {
                     "filename": orig_name,
@@ -325,6 +347,20 @@ def upload_pdfs():
                                 q["verification_status"],
                                 confidence=1.0,
                             )
+                        if q.get("explanation"):
+                            record_question_explanation(
+                                conn,
+                                cur.lastrowid,
+                                q["explanation"],
+                                source="pdf",
+                                language="en",
+                                status="ready",
+                            )
+
+            try:
+                enqueue_ai_job(pdf_id)
+            except Exception:
+                pass
 
             results.append(
                 {
@@ -340,6 +376,11 @@ def upload_pdfs():
         except Exception as exc:
             if os.path.exists(stored_path):
                 os.remove(stored_path)
+            try:
+                enqueue_ai_job(pdf_id)
+            except Exception:
+                pass
+
             results.append(
                 {
                     "filename": orig_name,
@@ -511,25 +552,43 @@ def update_question_verification(question_id: int):
 
     with get_db() as conn:
         existing = conn.execute(
-            "SELECT pdf_id FROM questions WHERE id = ?",
+            "SELECT pdf_id, correct_answer, option_a, option_b, option_c, option_d, verification_reason FROM questions WHERE id = ?",
             (question_id,),
         ).fetchone()
         if not existing:
             return jsonify({"error": "Question not found."}), 404
 
-        conn.execute(
-            "UPDATE questions SET verification_status = ?, verification_reason = ? WHERE id = ?",
-            (status, reason, question_id),
-        )
-        if correct_answer in ("A", "B", "C", "D"):
-            record_answer_candidate(
-                conn,
-                question_id,
-                correct_answer,
-                "manual",
-                "verified",
-                confidence=1.0,
+        if status == "verified":
+            ans = (existing["correct_answer"] or "").strip().upper()
+            if ans not in ("A", "B", "C", "D") or not (existing[f"option_{ans.lower()}"] or "").strip():
+                return jsonify({"error": "Cannot verify a question without a valid answer option."}), 400
+
+            resolved = resolve_question_answer(conn, question_id)
+            if resolved["source"] not in ("manual", "pdf_inline", "pdf_key"):
+                record_answer_candidate(
+                    conn,
+                    question_id,
+                    ans,
+                    "manual",
+                    "verified",
+                    confidence=1.0,
+                )
+            else:
+                curr_reason = (existing["verification_reason"] or "").strip()
+                parts = [
+                    p.strip() for p in curr_reason.split(";")
+                    if p.strip() and p.strip() not in ("Missing correct answer", "AI-provisional answer (needs verification)")
+                ]
+                conn.execute(
+                    "UPDATE questions SET verification_status = 'verified', verification_reason = ? WHERE id = ?",
+                    ("; ".join(parts), question_id),
+                )
+        else:
+            conn.execute(
+                "UPDATE questions SET verification_status = 'needs_verification', verification_reason = ? WHERE id = ?",
+                (reason, question_id),
             )
+
         pdf_stats = sync_pdf_stats(conn, existing["pdf_id"])
         updated_q = dict(
             conn.execute("SELECT * FROM questions WHERE id = ?", (question_id,)).fetchone()
@@ -1314,6 +1373,11 @@ def search_questions():
         for r in rows:
             item = dict(r)
             item["is_bookmarked"] = bool(item["is_bookmarked"])
+            try:
+                enqueue_ai_job(pdf_id)
+            except Exception:
+                pass
+
             results.append(item)
 
     return jsonify({"questions": results, "count": len(results)})
@@ -1416,6 +1480,7 @@ def restore_backup():
 
 
 if __name__ == "__main__":
+    start_worker(app)
     cert_path = os.path.join(BASE_DIR, "certs", "server.crt")
     key_path = os.path.join(BASE_DIR, "certs", "server.key")
     ssl_ctx = None

@@ -332,15 +332,25 @@ def record_answer_candidate(
         )
 
     resolved = resolve_question_answer(conn, question_id)
+    q_row = conn.execute("SELECT verification_reason FROM questions WHERE id = ?", (question_id,)).fetchone()
+    curr_reason = (q_row["verification_reason"] or "").strip() if q_row else ""
+
     if resolved["source"] in ("manual", "pdf_inline", "pdf_key"):
+        parts = [
+            p.strip() for p in curr_reason.split(";")
+            if p.strip() and p.strip() not in ("Missing correct answer", "AI-provisional answer (needs verification)")
+        ]
+        new_reason = "; ".join(parts)
+        new_status = "needs_verification" if new_reason else "verified"
         conn.execute(
-            "UPDATE questions SET correct_answer = ?, verification_status = ? WHERE id = ?",
-            (resolved["answer_option"], "verified", question_id),
+            "UPDATE questions SET correct_answer = ?, verification_status = ?, verification_reason = ? WHERE id = ?",
+            (resolved["answer_option"], new_status, new_reason, question_id),
         )
     elif resolved["source"] == "ai_local":
+        new_reason = "AI-provisional answer (needs verification)" if curr_reason in ("", "Missing correct answer") else curr_reason
         conn.execute(
-            "UPDATE questions SET correct_answer = ?, verification_status = 'needs_verification' WHERE id = ?",
-            (resolved["answer_option"], question_id),
+            "UPDATE questions SET correct_answer = ?, verification_status = 'needs_verification', verification_reason = ? WHERE id = ?",
+            (resolved["answer_option"], new_reason, question_id),
         )
     return resolved
 
@@ -359,3 +369,66 @@ def get_ai_eligible_questions(conn: sqlite3.Connection, pdf_id: int | None = Non
         if resolved["source"] not in ("manual", "pdf_inline", "pdf_key"):
             eligible.append(dict(r))
     return eligible
+
+
+VALID_EXPLANATION_SOURCES = ("pdf", "ai_local")
+VALID_EXPLANATION_STATUSES = ("pending", "ready", "failed")
+
+
+def record_question_explanation(
+    conn: sqlite3.Connection,
+    question_id: int,
+    explanation_text: str,
+    source: str = "pdf",
+    language: str = "en",
+    status: str = "ready",
+    metadata: dict | None = None,
+) -> bool:
+    """Store or update an explanation per (question_id, source, language) without duplicating or overwriting PDF with AI."""
+    if source not in VALID_EXPLANATION_SOURCES:
+        raise ValueError(f"Unsupported explanation source: {source}")
+    if status not in VALID_EXPLANATION_STATUSES:
+        raise ValueError(f"Unsupported explanation status: {status}")
+
+    text = (explanation_text or "").strip()
+    lang = (language or "en").strip().lower() or "en"
+    if status == "ready" and not text:
+        return False
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    meta_json = json.dumps(metadata or {})
+    conn.execute(
+        """
+        INSERT INTO question_explanations (
+            question_id, source, language, explanation_text, status, metadata_json, created_at, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(question_id, source, language) DO UPDATE SET
+            explanation_text = excluded.explanation_text,
+            status = excluded.status,
+            metadata_json = excluded.metadata_json,
+            updated_at = excluded.updated_at
+        """,
+        (question_id, source, lang, text, status, meta_json, now_iso, now_iso),
+    )
+    return True
+
+
+def get_questions_missing_explanations(conn: sqlite3.Connection, pdf_id: int | None = None) -> list[dict]:
+    """Return questions that do not yet have any ready non-empty explanation."""
+    where = "AND q.pdf_id = ?" if pdf_id else ""
+    params = (pdf_id,) if pdf_id else ()
+    rows = conn.execute(
+        f"""
+        SELECT q.*
+        FROM questions q
+        WHERE NOT EXISTS (
+            SELECT 1 FROM question_explanations qe
+            WHERE qe.question_id = q.id AND qe.status = 'ready' AND qe.explanation_text != ''
+        )
+        {where}
+        ORDER BY q.id ASC
+        """,
+        params,
+    ).fetchall()
+    return [dict(r) for r in rows]

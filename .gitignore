@@ -22,3 +22,11 @@ __pycache__/
 *.log
 *.tmp
 .DS_Store
+
+# Internal operational memory (kept locally, excluded from Git tracking)
+PROJECT_CONTEXT.md
+CURRENT_STATE.md
+DECISIONS.md
+ROADMAP.md
+SESSION_LOG.md
+docs/backups_s7_7a/
