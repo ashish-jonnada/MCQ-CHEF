@@ -161,6 +161,24 @@ def init_db():
             );
 
             CREATE INDEX IF NOT EXISTS idx_ai_jobs_pdf_status ON ai_jobs(pdf_id, status);
+
+            CREATE TABLE IF NOT EXISTS ai_question_queue (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                question_id INTEGER NOT NULL,
+                pdf_id INTEGER NOT NULL,
+                priority INTEGER NOT NULL DEFAULT 10,
+                status TEXT NOT NULL DEFAULT 'pending',
+                model_name TEXT NOT NULL DEFAULT '',
+                last_error TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                completed_at TEXT NOT NULL DEFAULT '',
+                FOREIGN KEY (question_id) REFERENCES questions(id) ON DELETE CASCADE,
+                FOREIGN KEY (pdf_id) REFERENCES pdfs(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_ai_qqueue_sched ON ai_question_queue(status, priority DESC, id ASC);
+            CREATE INDEX IF NOT EXISTS idx_ai_qqueue_qid ON ai_question_queue(question_id, status);
             """
         )
 

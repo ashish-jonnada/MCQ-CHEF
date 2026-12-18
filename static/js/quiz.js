@@ -425,10 +425,26 @@ function renderPracticeNavigator() {
   });
 }
 
+const _prioritizedQuestionIds = new Set();
+
+function maybePrioritizeLearnQuestion(q) {
+  if (!q || !q.id || _prioritizedQuestionIds.has(q.id)) return;
+  const needsAnswer = !q.correct_answer || q.verification_status === "needs_verification";
+  const needsExplanation = !q.explanation;
+  if (!needsAnswer && !needsExplanation) return;
+  _prioritizedQuestionIds.add(q.id);
+  fetch(`/api/questions/${q.id}/ai-prioritize`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ priority: 100 }),
+  }).catch(() => {});
+}
+
 function renderPracticeQuestion() {
   const total = quizState.questions.length;
   const idx = quizState.currentIndex;
   const q = quizState.questions[idx];
+  maybePrioritizeLearnQuestion(q);
   const answeredCount = Object.keys(quizState.answers).length;
   let correctCount = 0;
   let wrongCount = 0;

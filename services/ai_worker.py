@@ -23,6 +23,76 @@ _WORKER_THREAD: Optional[threading.Thread] = None
 
 PAUSE_BACKOFF_SECONDS = 5.0
 CONFIDENCE_THRESHOLD = 0.70
+MAX_CONSECUTIVE_PRIORITY = 3
+_CONSECUTIVE_PRIORITY_COUNT = 0
+
+
+def _question_needs_ai(conn, question_id: int) -> tuple[bool, bool, dict | None]:
+    """Return (needs_answer, needs_explanation, question_dict) for a single question."""
+    row = conn.execute("SELECT * FROM questions WHERE id = ?", (question_id,)).fetchone()
+    if not row:
+        return False, False, None
+    q_obj = dict(row)
+    ans_elig_ids = {q["id"] for q in get_ai_eligible_questions(conn, pdf_id=q_obj["pdf_id"])}
+    has_ai_ans = conn.execute(
+        """
+        SELECT 1 FROM question_answers
+        WHERE question_id = ? AND source = 'ai_local' AND answer_option IN ('A', 'B', 'C', 'D')
+        LIMIT 1
+        """,
+        (question_id,),
+    ).fetchone()
+    needs_ans = (question_id in ans_elig_ids) and (has_ai_ans is None)
+    exp_elig_ids = {q["id"] for q in get_questions_missing_explanations(conn, pdf_id=q_obj["pdf_id"])}
+    needs_exp = question_id in exp_elig_ids
+    return needs_ans, needs_exp, q_obj
+
+
+def enqueue_question_ai(question_id: int, priority: int = 100, model_name: str | None = None) -> dict:
+    """
+    Schedule question-level AI work without duplicating active tasks or repeating completed work.
+    If an active task already exists, upgrades its priority if higher.
+    """
+    pinned_model = get_configured_model(model_name)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with get_db() as conn:
+        needs_ans, needs_exp, q_obj = _question_needs_ai(conn, question_id)
+        if q_obj is None:
+            return {"queued": False, "reason": "not_found"}
+        if not needs_ans and not needs_exp:
+            return {"queued": False, "reason": "already_complete"}
+
+        existing = conn.execute(
+            """
+            SELECT * FROM ai_question_queue
+            WHERE question_id = ? AND status IN ('pending', 'running', 'paused')
+            ORDER BY id DESC LIMIT 1
+            """,
+            (question_id,),
+        ).fetchone()
+        if existing:
+            task = dict(existing)
+            if priority > task["priority"]:
+                conn.execute(
+                    "UPDATE ai_question_queue SET priority = ?, updated_at = ? WHERE id = ?",
+                    (priority, now_iso, task["id"]),
+                )
+                task["priority"] = priority
+            _WAKEUP_QUEUE.put(task["id"])
+            return {"queued": True, "deduplicated": True, **task}
+
+        cur = conn.execute(
+            """
+            INSERT INTO ai_question_queue (
+                question_id, pdf_id, priority, status, model_name, last_error, created_at, updated_at, completed_at
+            )
+            VALUES (?, ?, ?, 'pending', ?, '', ?, ?, '')
+            """,
+            (question_id, q_obj["pdf_id"], priority, pinned_model, now_iso, now_iso),
+        )
+        task = dict(conn.execute("SELECT * FROM ai_question_queue WHERE id = ?", (cur.lastrowid,)).fetchone())
+    _WAKEUP_QUEUE.put(task["id"])
+    return {"queued": True, "deduplicated": False, **task}
 
 
 def enqueue_ai_job(pdf_id: int, model_name: str | None = None) -> dict:
@@ -64,19 +134,29 @@ def enqueue_ai_job(pdf_id: int, model_name: str | None = None) -> dict:
 
 
 def recover_interrupted_jobs() -> int:
-    """Reset interrupted 'running' jobs to 'pending' on startup and notify the worker."""
+    """Reset interrupted 'running' jobs and question tasks to 'pending' on startup and notify the worker."""
     now_iso = datetime.now(timezone.utc).isoformat()
     with get_db() as conn:
-        cur = conn.execute(
+        cur_jobs = conn.execute(
             "UPDATE ai_jobs SET status = 'pending', updated_at = ? WHERE status = 'running'",
             (now_iso,),
         )
-        recovered = cur.rowcount
+        cur_q = conn.execute(
+            "UPDATE ai_question_queue SET status = 'pending', updated_at = ? WHERE status = 'running'",
+            (now_iso,),
+        )
+        recovered = cur_jobs.rowcount + cur_q.rowcount
         pending_ids = [
             r["id"]
             for r in conn.execute("SELECT id FROM ai_jobs WHERE status IN ('pending', 'paused') ORDER BY id ASC").fetchall()
         ]
-    for jid in pending_ids:
+        pending_q_ids = [
+            r["id"]
+            for r in conn.execute(
+                "SELECT id FROM ai_question_queue WHERE status IN ('pending', 'paused') ORDER BY priority DESC, id ASC"
+            ).fetchall()
+        ]
+    for jid in pending_q_ids + pending_ids:
         _WAKEUP_QUEUE.put(jid)
     return recovered
 
@@ -350,21 +430,144 @@ def process_single_job(
         return dict(conn.execute("SELECT * FROM ai_jobs WHERE id = ?", (job_id,)).fetchone())
 
 
+def _claim_next_question_task(include_paused: bool = False) -> Optional[dict]:
+    """Atomically claim the highest-priority pending (or paused) question task."""
+    statuses = "('pending', 'paused')" if include_paused else "('pending')"
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with get_db() as conn:
+        row = conn.execute(
+            f"SELECT id FROM ai_question_queue WHERE status IN {statuses} ORDER BY priority DESC, id ASC LIMIT 1"
+        ).fetchone()
+        if not row:
+            return None
+        cur = conn.execute(
+            f"UPDATE ai_question_queue SET status = 'running', updated_at = ? WHERE id = ? AND status IN {statuses}",
+            (now_iso, row["id"]),
+        )
+        if cur.rowcount == 0:
+            return None
+        return dict(conn.execute("SELECT * FROM ai_question_queue WHERE id = ?", (row["id"],)).fetchone())
+
+
+def process_single_question_task(
+    task: dict,
+    item_handler: Optional[Callable[[dict, dict], dict]] = None,
+) -> dict:
+    """Process one question-level AI task with resource guards and idempotency."""
+    task_id = task["id"]
+    question_id = task["question_id"]
+
+    with get_db() as conn:
+        needs_ans, needs_exp, q_obj = _question_needs_ai(conn, question_id)
+
+    if q_obj is None or (not needs_ans and not needs_exp):
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with get_db() as conn:
+            conn.execute(
+                "UPDATE ai_question_queue SET status = 'completed', completed_at = ?, updated_at = ? WHERE id = ?",
+                (now_iso, now_iso, task_id),
+            )
+            return dict(conn.execute("SELECT * FROM ai_question_queue WHERE id = ?", (task_id,)).fetchone())
+
+    if _STOP_EVENT.is_set():
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with get_db() as conn:
+            conn.execute(
+                "UPDATE ai_question_queue SET status = 'pending', updated_at = ? WHERE id = ?",
+                (now_iso, task_id),
+            )
+            return dict(conn.execute("SELECT * FROM ai_question_queue WHERE id = ?", (task_id,)).fetchone())
+
+    guard = check_resource_guard()
+    if not guard["ok"]:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with get_db() as conn:
+            conn.execute(
+                "UPDATE ai_question_queue SET status = 'paused', last_error = ?, updated_at = ? WHERE id = ?",
+                (guard["reason"], now_iso, task_id),
+            )
+            return dict(conn.execute("SELECT * FROM ai_question_queue WHERE id = ?", (task_id,)).fetchone())
+
+    try:
+        if item_handler is not None:
+            outcome = item_handler(task, q_obj)
+        else:
+            outcome = generate_for_question(
+                task,
+                q_obj,
+                needs_answer=needs_ans,
+                needs_explanation=needs_exp,
+            )
+        if outcome and (outcome.get("resource_paused") or not outcome.get("ok", True)):
+            now_iso = datetime.now(timezone.utc).isoformat()
+            with get_db() as conn:
+                conn.execute(
+                    "UPDATE ai_question_queue SET status = 'paused', last_error = ?, updated_at = ? WHERE id = ?",
+                    (outcome.get("error", "Paused"), now_iso, task_id),
+                )
+                return dict(conn.execute("SELECT * FROM ai_question_queue WHERE id = ?", (task_id,)).fetchone())
+    except Exception as exc:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with get_db() as conn:
+            conn.execute(
+                "UPDATE ai_question_queue SET status = 'paused', last_error = ?, updated_at = ? WHERE id = ?",
+                (str(exc), now_iso, task_id),
+            )
+            return dict(conn.execute("SELECT * FROM ai_question_queue WHERE id = ?", (task_id,)).fetchone())
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with get_db() as conn:
+        conn.execute(
+            "UPDATE ai_question_queue SET status = 'completed', completed_at = ?, updated_at = ? WHERE id = ?",
+            (now_iso, now_iso, task_id),
+        )
+        return dict(conn.execute("SELECT * FROM ai_question_queue WHERE id = ?", (task_id,)).fetchone())
+
+
+def run_next_work_item(
+    include_paused: bool = False,
+    item_handler: Optional[Callable[[dict, dict], dict]] = None,
+) -> Optional[str]:
+    """
+    Fairly schedule the next work item:
+    - Prioritizes on-demand question tasks, but yields to a background ai_jobs item
+      after MAX_CONSECUTIVE_PRIORITY consecutive priority tasks to prevent starvation.
+    Returns 'question', 'job', or None.
+    """
+    global _CONSECUTIVE_PRIORITY_COUNT
+    if _CONSECUTIVE_PRIORITY_COUNT >= MAX_CONSECUTIVE_PRIORITY:
+        bg_job = _claim_next_job(include_paused=include_paused)
+        if bg_job is not None:
+            _CONSECUTIVE_PRIORITY_COUNT = 0
+            process_single_job(bg_job, item_handler=item_handler)
+            return "job"
+
+    q_task = _claim_next_question_task(include_paused=include_paused)
+    if q_task is not None:
+        _CONSECUTIVE_PRIORITY_COUNT += 1
+        process_single_question_task(q_task, item_handler=item_handler)
+        return "question"
+
+    bg_job = _claim_next_job(include_paused=include_paused)
+    if bg_job is not None:
+        _CONSECUTIVE_PRIORITY_COUNT = 0
+        process_single_job(bg_job, item_handler=item_handler)
+        return "job"
+
+    return None
+
+
 def _worker_loop():
     """Single-worker sequential background loop; failures never crash Flask."""
     while not _STOP_EVENT.is_set():
         try:
-            job = _claim_next_job(include_paused=False)
-            if job is not None:
-                process_single_job(job)
+            if run_next_work_item(include_paused=False) is not None:
                 continue
             try:
                 _WAKEUP_QUEUE.get(timeout=PAUSE_BACKOFF_SECONDS)
             except queue.Empty:
                 if not _STOP_EVENT.is_set():
-                    paused_job = _claim_next_job(include_paused=True)
-                    if paused_job is not None:
-                        process_single_job(paused_job)
+                    run_next_work_item(include_paused=True)
         except Exception:
             _STOP_EVENT.wait(timeout=1.0)
 
