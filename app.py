@@ -15,7 +15,7 @@ from services.admin import (
     list_db_backups,
     restore_db_backup,
 )
-from services.ai_worker import enqueue_ai_job, start_worker
+from services.ai_worker import enqueue_ai_job, enqueue_question_ai, start_worker
 from services.db import (
     get_db,
     get_pdf_sections,
@@ -1477,6 +1477,20 @@ def restore_backup():
         return jsonify({"error": str(exc)}), 404
     except Exception as exc:
         return jsonify({"error": f"Restore failed: {str(exc)}"}), 500
+
+
+@app.route("/api/questions/<int:question_id>/ai-prioritize", methods=["POST"])
+def prioritize_question_ai(question_id):
+    data = request.get_json(silent=True) or {}
+    try:
+        priority = int(data.get("priority", 100))
+    except (TypeError, ValueError):
+        priority = 100
+    priority = max(1, min(1000, priority))
+    result = enqueue_question_ai(question_id, priority=priority)
+    if result.get("reason") == "not_found":
+        return jsonify({"error": "Question not found"}), 404
+    return jsonify(result)
 
 
 if __name__ == "__main__":

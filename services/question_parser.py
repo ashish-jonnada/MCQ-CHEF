@@ -27,7 +27,7 @@ INLINE_ANSWER_EXP_RE = re.compile(
 
 # Separate answer label: "Answer: B", "Correct Answer: C", "Correct option: D", "Ans: (A)"
 ANSWER_RE = re.compile(
-    r"^(?:Correct\s+Answer|Correct\s+Option|Answer|Ans|Key)\s*[:.\-]?\s*\(?([A-Da-d])\)?\s*$",
+    r"^(?:Correct\s+Answer|Correct\s+Option|Answer|Ans|Key)\s*[:.\-]?\s*\(?([A-Da-d])\)?(?:\s*[:.\-–—\)]\s*.*)?$",
     re.IGNORECASE,
 )
 
