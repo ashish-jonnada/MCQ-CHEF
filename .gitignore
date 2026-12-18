@@ -29,4 +29,9 @@ CURRENT_STATE.md
 DECISIONS.md
 ROADMAP.md
 SESSION_LOG.md
-docs/backups_s7_7a/
+docs/backups_*/
+
+# Local agent tooling and temporary session checklists
+.agents/
+skills-lock.json
+GATES.md
