@@ -12,6 +12,15 @@ const quizState = {
   timerInterval: null,
   pendingSavePayload: null,
   isCompleting: false,
+  allQuestions: [],
+  readinessFilter: "all",
+  readinessPollTimer: null,
+  readinessPollInFlight: false,
+  notifiedAiQuestionIds: new Set(),
+  notifyHistory: [],
+  toastTimer: null,
+  toastQueue: [],
+  toastVisible: false,
 };
 
 const qEls = {
@@ -292,35 +301,74 @@ async function startQuizFromSetup(e) {
   const count = qEls.quizCountSelect.value;
   const shuffle = qEls.quizShuffleToggle.checked;
   const timer_minutes = Number(qEls.examTimerSelect.value || 60);
+  const pdfId = quizState.sourceData.pdf.id;
 
   qEls.startQuizSessionBtn.disabled = true;
   qEls.quizSetupError.hidden = true;
 
-  try {
-    const res = await fetch("/api/quiz-sessions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        pdf_id: quizState.sourceData.pdf.id,
-        mode,
-        section,
-        count,
-        shuffle,
-        timer_minutes,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      qEls.quizSetupError.textContent = data.error || "Could not start quiz session.";
+  const proceedCreateSession = async () => {
+    const proceedBtn = document.getElementById("quizConfirmProceedBtn");
+    if (proceedBtn) proceedBtn.disabled = true;
+    try {
+      const res = await fetch("/api/quiz-sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pdf_id: pdfId, mode, section, count, shuffle, timer_minutes }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        qEls.quizSetupError.textContent = data.error || "Could not start quiz session.";
+        qEls.quizSetupError.hidden = false;
+        return;
+      }
+      const modal = document.getElementById("quizStartConfirmModal");
+      if (modal) modal.hidden = true;
+      hydrateAndEnterSession(data);
+    } catch (err) {
+      qEls.quizSetupError.textContent = "Network error starting quiz session.";
       qEls.quizSetupError.hidden = false;
+    } finally {
+      if (proceedBtn) proceedBtn.disabled = false;
+      qEls.startQuizSessionBtn.disabled = false;
+    }
+  };
+
+  try {
+    const sumRes = await fetch(
+      `/api/pdfs/${pdfId}/quiz-summary?section=${encodeURIComponent(section)}&count=${encodeURIComponent(count)}`
+    );
+    const modal = document.getElementById("quizStartConfirmModal");
+    if (!sumRes.ok || !modal) {
+      await proceedCreateSession();
       return;
     }
-    hydrateAndEnterSession(data);
+    const s = await sumRes.json();
+    const setTxt = (id, v) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = String(v ?? 0);
+    };
+    setTxt("sumTotal", s.total_questions);
+    setTxt("sumSourceAvail", s.source_answers_available);
+    setTxt("sumMissingPdf", s.missing_in_pdf);
+
+    const titleEl = document.getElementById("quizStartConfirmTitle");
+    if (titleEl) titleEl.textContent = mode === "exam" ? "Ready to start Exam?" : "Ready to start Learn Mode?";
+
+    const cancelBtn = document.getElementById("quizConfirmCancelBtn");
+    const proceedBtn = document.getElementById("quizConfirmProceedBtn");
+    if (cancelBtn) {
+      cancelBtn.onclick = () => {
+        modal.hidden = true;
+        qEls.startQuizSessionBtn.disabled = false;
+      };
+    }
+    if (proceedBtn) {
+      proceedBtn.disabled = false;
+      proceedBtn.onclick = proceedCreateSession;
+    }
+    modal.hidden = false;
   } catch (err) {
-    qEls.quizSetupError.textContent = "Network error starting quiz session.";
-    qEls.quizSetupError.hidden = false;
-  } finally {
-    qEls.startQuizSessionBtn.disabled = false;
+    await proceedCreateSession();
   }
 }
 
@@ -343,12 +391,26 @@ function hydrateAndEnterSession(data) {
   const { session, questions, answers } = data;
   quizState.session = session;
   quizState.mode = session.mode;
+  quizState.allQuestions = questions.slice();
+  quizState.readinessFilter = "all";
   quizState.questions = questions;
   quizState.currentIndex = Math.min(session.current_question_index || 0, Math.max(0, questions.length - 1));
   quizState.answers = {};
   quizState.markedForReview = new Set();
   quizState.pendingSavePayload = null;
   quizState.isCompleting = false;
+  quizState.notifiedAiQuestionIds = new Set();
+  quizState.notifyHistory = [];
+  quizState.toastQueue = [];
+  quizState.toastVisible = false;
+  if (quizState.toastTimer) {
+    clearTimeout(quizState.toastTimer);
+    quizState.toastTimer = null;
+  }
+  const toastEl = document.getElementById("learnToast");
+  if (toastEl) toastEl.hidden = true;
+  stopReadinessPolling();
+  renderLearnNotifyHistory();
 
   Object.entries(answers || {}).forEach(([qidStr, ansObj]) => {
     const qid = Number(qidStr);
@@ -373,7 +435,9 @@ function hydrateAndEnterSession(data) {
     qEls.practiceFilename.textContent = session.pdf_filename || "Question Bank";
     setSaveIndicator("saved");
     qEls.practiceView.hidden = false;
+    updateLearnReadinessUI();
     renderPracticeQuestion();
+    startReadinessPolling();
   } else {
     qEls.examFilename.textContent = session.pdf_filename || "Question Bank";
     setSaveIndicator("saved");
@@ -404,12 +468,20 @@ function renderPracticeNavigator() {
   quizState.questions.forEach((q, idx) => {
     const btn = document.createElement("button");
     btn.type = "button";
-    const hasAns = Boolean(quizState.answers[q.id]);
+    const selectedAns = quizState.answers[q.id];
+    const hasAns = Boolean(selectedAns);
     const isMarked = quizState.markedForReview.has(q.id);
     let cls = "nav-q-btn";
-    if (hasAns && isMarked) cls += " nav-q-btn--answered-review";
-    else if (isMarked) cls += " nav-q-btn--review";
-    else if (hasAns) cls += " nav-q-btn--answered";
+    if (hasAns) {
+      if (q.correct_answer) {
+        cls += selectedAns === q.correct_answer ? " nav-q-btn--answered" : " nav-q-btn--incorrect";
+      } else {
+        cls += " nav-q-btn--pending";
+      }
+      if (isMarked) cls += " nav-q-btn--review";
+    } else if (isMarked) {
+      cls += " nav-q-btn--review";
+    }
     if (idx === quizState.currentIndex) {
       cls += " nav-q-btn--current";
       btn.setAttribute("aria-current", "step");
@@ -450,8 +522,8 @@ function renderPracticeQuestion() {
   let wrongCount = 0;
   quizState.questions.forEach((item) => {
     const ans = quizState.answers[item.id];
-    if (ans) {
-      if (item.correct_answer && ans === item.correct_answer) correctCount += 1;
+    if (ans && item.correct_answer) {
+      if (ans === item.correct_answer) correctCount += 1;
       else wrongCount += 1;
     }
   });
@@ -471,7 +543,13 @@ function renderPracticeQuestion() {
   qEls.practicePrevBtn.disabled = idx === 0;
   qEls.practiceNextBtn.disabled = idx === total - 1;
   if (qEls.practiceFlagBtn) {
-    qEls.practiceFlagBtn.textContent = isFlagged ? "Unflag Review" : "Flag for Review";
+    const isFlagEligible =
+      !q.correct_answer ||
+      !q.explanation ||
+      q.answer_source === "ai_local" ||
+      q.verification_status === "needs_verification";
+    qEls.practiceFlagBtn.hidden = !isFlagEligible;
+    qEls.practiceFlagBtn.textContent = isFlagEligible && isFlagged ? "Unflag Review" : "Flag for Review";
   }
 
   const opts = [
@@ -510,7 +588,7 @@ function renderPracticeQuestion() {
     <div class="question-card-top">
       <span class="question-num-badge">Q${window.escapeHtml(q.question_number)}</span>
       <div class="question-meta-right">
-        <span class="page-badge">${window.escapeHtml(q.section_name || "General")}</span>
+        ${(q.section_name || "").trim() ? `<span class="page-badge">${window.escapeHtml(q.section_name.trim())}</span>` : `<span class="page-badge">General</span>`}
         <button type="button" class="bookmark-btn ${q.is_bookmarked ? "is-bookmarked" : ""}" id="practiceBookmarkBtn">
           ${q.is_bookmarked ? "★ Bookmarked" : "☆ Bookmark"}
         </button>
@@ -524,8 +602,12 @@ function renderPracticeQuestion() {
           let cls = "option-item";
           if (isMissing) cls += " option-item--missing";
           else if (isAnswered) {
-            if (o.letter === q.correct_answer) cls += " option-item--correct";
-            else if (o.letter === selectedLetter) cls += " option-item--incorrect";
+            if (q.correct_answer) {
+              if (o.letter === q.correct_answer) cls += " option-item--correct";
+              else if (o.letter === selectedLetter) cls += " option-item--incorrect";
+            } else if (o.letter === selectedLetter) {
+              cls += " option-item--selected";
+            }
           }
           return `
             <button type="button" class="${cls}" data-practice-opt="${o.letter}" ${isAnswered || isMissing ? "disabled" : ""}>
@@ -536,9 +618,7 @@ function renderPracticeQuestion() {
         })
         .join("")}
     </div>
-    <div class="question-footer">
-      <div class="question-footer-left">${feedbackHtml}</div>
-    </div>
+    ${feedbackHtml ? `<div class="question-footer"><div class="question-footer-left">${feedbackHtml}</div></div>` : ""}
     ${explanationHtml}
   `;
 
@@ -1066,3 +1146,303 @@ window.startSectionLearnSession = startSectionLearnSession;
     loadAndOpenSession(sid);
   }
 })();
+
+
+// Phase 9: Adaptive Readiness & Learn Mode polling
+function updateLearnReadinessUI() {
+  const counts = { verified: 0, ai_generated: 0, processing: 0, no_answer: 0 };
+  (quizState.allQuestions || []).forEach((q) => {
+    const r = q.readiness || "no_answer";
+    if (counts[r] !== undefined) counts[r] += 1;
+  });
+  const setTxt = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = String(val);
+  };
+  setTxt("countVerified", counts.verified);
+  setTxt("countAiGenerated", counts.ai_generated);
+  setTxt("countProcessing", counts.processing);
+  setTxt("countNoAnswer", counts.no_answer);
+
+  if (quizState.readinessFilter !== "all" && (counts[quizState.readinessFilter] || 0) === 0) {
+    quizState.readinessFilter = "all";
+    const currentQ = quizState.questions[quizState.currentIndex];
+    const currentId = currentQ ? currentQ.id : null;
+    quizState.questions = quizState.allQuestions.slice();
+    const keptIdx = currentId ? quizState.questions.findIndex((q) => q.id === currentId) : -1;
+    quizState.currentIndex = keptIdx >= 0 ? keptIdx : 0;
+  }
+
+  document.querySelectorAll("#learnReadinessFilters [data-readiness-filter]").forEach((btn) => {
+    const key = btn.dataset.readinessFilter;
+    btn.hidden = key !== "all" && (counts[key] || 0) === 0;
+    btn.classList.toggle("btn-gold", key === quizState.readinessFilter);
+  });
+}
+
+function applyReadinessFilter(filterKey) {
+  quizState.readinessFilter = filterKey || "all";
+  const currentQ = quizState.questions[quizState.currentIndex];
+  const currentId = currentQ ? currentQ.id : null;
+  const filtered =
+    quizState.readinessFilter === "all"
+      ? quizState.allQuestions.slice()
+      : quizState.allQuestions.filter((q) => q.readiness === quizState.readinessFilter);
+
+  quizState.questions = filtered.length > 0 ? filtered : quizState.allQuestions.slice();
+  if (filtered.length === 0) quizState.readinessFilter = "all";
+  const keptIdx = currentId ? quizState.questions.findIndex((q) => q.id === currentId) : -1;
+  quizState.currentIndex = keptIdx >= 0 ? keptIdx : 0;
+  updateLearnReadinessUI();
+  renderPracticeQuestion();
+}
+
+function stopReadinessPolling() {
+  if (quizState.readinessPollTimer) {
+    clearInterval(quizState.readinessPollTimer);
+    quizState.readinessPollTimer = null;
+  }
+  quizState.readinessPollInFlight = false;
+}
+
+async function pollLearnReadiness() {
+  if (
+    quizState.mode !== "learn" ||
+    !quizState.session ||
+    quizState.session.status !== "in_progress" ||
+    document.hidden ||
+    quizState.readinessPollInFlight
+  ) {
+    return;
+  }
+  const hasPending = (quizState.allQuestions || []).some(
+    (q) => q.readiness === "processing" || q.readiness === "no_answer"
+  );
+  if (!hasPending) {
+    stopReadinessPolling();
+    return;
+  }
+
+  quizState.readinessPollInFlight = true;
+  try {
+    const res = await fetch(`/api/quiz-sessions/${quizState.session.id}/readiness`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const byId = new Map((data.questions || []).map((item) => [item.id, item]));
+    let changed = false;
+    const newlyReady = [];
+    const activeQ = quizState.questions[quizState.currentIndex];
+    const activeQId = activeQ ? activeQ.id : null;
+    quizState.allQuestions.forEach((q) => {
+      const upd = byId.get(q.id);
+      if (!upd) return;
+      const prevReadiness = q.readiness;
+      if (
+        (prevReadiness === "processing" || prevReadiness === "no_answer") &&
+        upd.readiness === "ai_generated" &&
+        _prioritizedQuestionIds.has(q.id) &&
+        !quizState.notifiedAiQuestionIds.has(q.id)
+      ) {
+        quizState.notifiedAiQuestionIds.add(q.id);
+        if (q.id !== activeQId) {
+          newlyReady.push(q);
+        }
+      }
+      if (
+        q.readiness !== upd.readiness ||
+        q.correct_answer !== upd.correct_answer ||
+        q.explanation !== upd.explanation
+      ) {
+        q.readiness = upd.readiness;
+        q.correct_answer = upd.correct_answer;
+        q.answer_source = upd.answer_source;
+        q.verification_status = upd.verification_status;
+        q.explanation = upd.explanation;
+        q.explanation_source = upd.explanation_source;
+        changed = true;
+      }
+    });
+    if (newlyReady.length > 0) {
+      notifyAiCompletions(newlyReady);
+    }
+    if (changed) {
+      applyReadinessFilter(quizState.readinessFilter);
+    }
+  } catch {
+    // Graceful handling on network/API failure
+  } finally {
+    quizState.readinessPollInFlight = false;
+  }
+}
+
+function startReadinessPolling() {
+  stopReadinessPolling();
+  const hasPending = (quizState.allQuestions || []).some(
+    (q) => q.readiness === "processing" || q.readiness === "no_answer"
+  );
+  if (!hasPending) return;
+  quizState.readinessPollTimer = setInterval(pollLearnReadiness, 4000);
+}
+
+document.getElementById("learnReadinessFilters")?.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-readiness-filter]");
+  if (btn) applyReadinessFilter(btn.dataset.readinessFilter);
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  if (quizState.mode === "learn" && quizState.session?.status === "in_progress") {
+    pollLearnReadiness();
+  }
+});
+
+
+// Phase 9: AI Completion Notifications (Learn Mode only)
+function showLearnToast(message) {
+  const toast = document.getElementById("learnToast");
+  if (!toast || quizState.mode !== "learn") return;
+  if (quizState.toastVisible) {
+    quizState.toastQueue.push(message);
+    return;
+  }
+  quizState.toastVisible = true;
+  toast.textContent = message;
+  toast.hidden = false;
+  if (quizState.toastTimer) clearTimeout(quizState.toastTimer);
+  quizState.toastTimer = setTimeout(() => {
+    toast.hidden = true;
+    quizState.toastVisible = false;
+    quizState.toastTimer = null;
+    if (quizState.toastQueue.length > 0 && quizState.mode === "learn") {
+      const nextMsg = quizState.toastQueue.shift();
+      showLearnToast(nextMsg);
+    }
+  }, 4000);
+}
+
+function renderLearnNotifyHistory() {
+  const countEl = document.getElementById("learnNotifyCount");
+  const panelCountEl = document.getElementById("learnNotifyPanelCount");
+  const listEl = document.getElementById("learnNotifyList");
+  const total = (quizState.notifyHistory || []).length;
+  if (countEl) countEl.textContent = String(total);
+  if (panelCountEl) panelCountEl.textContent = String(total);
+  if (!listEl) return;
+  if (!quizState.notifyHistory || quizState.notifyHistory.length === 0) {
+    listEl.innerHTML = '<span style="color:#9ca3af;">No AI updates yet in this session.</span>';
+    return;
+  }
+  listEl.innerHTML = quizState.notifyHistory
+    .map(
+      (item) =>
+        `<button type="button" data-notify-qid="${item.questionId}" style="background:transparent;border:none;border-bottom:1px solid rgba(255,255,255,0.08);color:#e5e7eb;text-align:left;padding:0.35rem 0.25rem;cursor:pointer;display:flex;flex-direction:column;gap:0.15rem;">
+          <span style="display:flex;align-items:center;justify-content:space-between;gap:0.4rem;font-weight:600;font-size:0.8rem;">
+            <span>${item.title}</span>
+            <span style="font-size:0.7rem;color:#eab308;font-weight:500;">Needs Review</span>
+          </span>
+          <span style="font-size:0.74rem;color:#9ca3af;line-height:1.3;">${item.description}</span>
+        </button>`
+    )
+    .join("");
+}
+
+function notifyAiCompletions(newlyReady) {
+  if (!newlyReady || newlyReady.length === 0 || quizState.mode !== "learn") return;
+  const desc = "AI answer and explanation are available. Review them whenever you're ready.";
+  newlyReady.forEach((q) => {
+    const label = q.question_number ? `Question ${q.question_number}` : `Question #${q.id}`;
+    quizState.notifyHistory.unshift({
+      questionId: q.id,
+      title: `${label} is ready`,
+      description: desc,
+    });
+  });
+  renderLearnNotifyHistory();
+  const panel = document.getElementById("learnNotifyPanel");
+  if (panel && !panel.hidden) return;
+  if (newlyReady.length === 1) {
+    const q = newlyReady[0];
+    const label = q.question_number ? `Question ${q.question_number}` : `Question #${q.id}`;
+    showLearnToast(`${label} is ready (Needs Review).`);
+  } else {
+    showLearnToast(`${newlyReady.length} questions are ready for review.`);
+  }
+}
+
+function navigateToNotifiedQuestion(questionId) {
+  if (quizState.mode !== "learn") return;
+  let idx = quizState.questions.findIndex((q) => q.id === questionId);
+  if (idx < 0) {
+    quizState.readinessFilter = "all";
+    quizState.questions = quizState.allQuestions.slice();
+    idx = quizState.questions.findIndex((q) => q.id === questionId);
+  }
+  if (idx >= 0) {
+    quizState.currentIndex = idx;
+    updateLearnReadinessUI();
+    renderPracticeQuestion();
+  }
+}
+
+function positionLearnNotifyPanel() {
+  const panel = document.getElementById("learnNotifyPanel");
+  const btn = document.getElementById("learnNotifyBtn");
+  const main = document.getElementById("practiceView");
+  if (!panel || panel.hidden || !btn) return;
+  const vw = document.documentElement.clientWidth || window.innerWidth;
+  const btnRect = btn.getBoundingClientRect();
+  const mainRect = main ? main.getBoundingClientRect() : null;
+  const rightGutter = mainRect ? vw - mainRect.right : 0;
+  panel.style.top = `${Math.round(btnRect.bottom + 6)}px`;
+  panel.style.maxHeight = "min(320px, calc(100vh - 140px))";
+  if (rightGutter >= 240) {
+    const w = Math.min(300, Math.floor(rightGutter - 24));
+    panel.style.left = `${Math.round(mainRect.right + 12)}px`;
+    panel.style.right = "auto";
+    panel.style.width = `${w}px`;
+  } else {
+    const rightOffset = Math.max(12, Math.round(vw - btnRect.right));
+    panel.style.left = "auto";
+    panel.style.right = `${rightOffset}px`;
+    panel.style.width = "min(300px, calc(100vw - 24px))";
+  }
+}
+
+document.getElementById("learnNotifyBtn")?.addEventListener("click", () => {
+  const panel = document.getElementById("learnNotifyPanel");
+  const btn = document.getElementById("learnNotifyBtn");
+  if (!panel || !btn) return;
+  panel.hidden = !panel.hidden;
+  btn.setAttribute("aria-expanded", String(!panel.hidden));
+  if (!panel.hidden) positionLearnNotifyPanel();
+});
+
+window.addEventListener("resize", positionLearnNotifyPanel);
+
+document.getElementById("learnNotifyList")?.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-notify-qid]");
+  if (!btn) return;
+  const qid = Number(btn.dataset.notifyQid);
+  if (qid) navigateToNotifiedQuestion(qid);
+});
+
+document.addEventListener("click", (e) => {
+  const panel = document.getElementById("learnNotifyPanel");
+  const btn = document.getElementById("learnNotifyBtn");
+  if (!panel || panel.hidden || !btn) return;
+  if (!panel.contains(e.target) && !btn.contains(e.target)) {
+    panel.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+  }
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  const panel = document.getElementById("learnNotifyPanel");
+  const btn = document.getElementById("learnNotifyBtn");
+  if (panel && !panel.hidden && btn) {
+    panel.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+    btn.focus();
+  }
+});

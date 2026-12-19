@@ -450,3 +450,96 @@ def get_questions_missing_explanations(conn: sqlite3.Connection, pdf_id: int | N
         params,
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+def classify_question_readiness(conn: sqlite3.Connection, q_row: dict | sqlite3.Row) -> str:
+    """
+    Classify a question into one of four Phase 9 readiness categories:
+    'verified', 'ai_generated', 'processing', or 'no_answer'.
+    AI-generated answers are never classified as 'verified'.
+    """
+    ans = (q_row["correct_answer"] or "").strip().upper()
+    v_status = (q_row["verification_status"] or "").strip()
+    a_source = (q_row["answer_source"] if "answer_source" in q_row.keys() else "") or ""
+
+    if ans in ("A", "B", "C", "D"):
+        if a_source == "ai_local" or v_status != "verified":
+            return "ai_generated"
+        return "verified"
+
+    qid = q_row["id"]
+    pdf_id = q_row["pdf_id"]
+    active_q = conn.execute(
+        "SELECT 1 FROM ai_question_queue WHERE question_id = ? AND status IN ('pending', 'running', 'paused') LIMIT 1",
+        (qid,),
+    ).fetchone()
+    if active_q is not None:
+        return "processing"
+
+    active_job = conn.execute(
+        "SELECT 1 FROM ai_jobs WHERE pdf_id = ? AND status IN ('pending', 'running', 'paused') LIMIT 1",
+        (pdf_id,),
+    ).fetchone()
+    if active_job is not None:
+        return "processing"
+
+    return "no_answer"
+
+
+def get_pdf_answer_summary(
+    conn: sqlite3.Connection,
+    pdf_id: int,
+    section_name: str | None = None,
+    question_count: int | None = None,
+) -> dict:
+    """
+    Compute source PDF answer availability and current AI readiness counts for a PDF/section
+    without exposing any answer letters or explanations.
+    """
+    where = "WHERE pdf_id = ?"
+    params: list = [pdf_id]
+    if section_name and section_name.lower() != "all":
+        where += " AND section_name = ?"
+        params.append(section_name)
+    limit_sql = f" LIMIT {int(question_count)}" if question_count and question_count > 0 else ""
+
+    rows = conn.execute(
+        f"""
+        SELECT q.*,
+               (SELECT qa.source FROM question_answers qa
+                WHERE qa.question_id = q.id
+                ORDER BY CASE qa.source
+                    WHEN 'manual' THEN 1
+                    WHEN 'pdf_key' THEN 2
+                    WHEN 'pdf_inline' THEN 3
+                    WHEN 'ai_local' THEN 4
+                    ELSE 5 END, qa.id DESC LIMIT 1) AS answer_source
+        FROM questions q
+        {where}
+        ORDER BY q.id ASC
+        {limit_sql}
+        """,
+        params,
+    ).fetchall()
+
+    total = len(rows)
+    source_avail = 0
+    readiness = {"verified": 0, "ai_generated": 0, "processing": 0, "no_answer": 0}
+    for r in rows:
+        q_dict = dict(r)
+        ans = (q_dict.get("correct_answer") or "").strip().upper()
+        src = (q_dict.get("answer_source") or "").strip()
+        if ans in ("A", "B", "C", "D") and src != "ai_local":
+            source_avail += 1
+        cat = classify_question_readiness(conn, q_dict)
+        readiness[cat] = readiness.get(cat, 0) + 1
+
+    return {
+        "total_questions": total,
+        "source_answers_available": source_avail,
+        "missing_in_pdf": total - source_avail,
+        "verified": readiness["verified"],
+        "ai_generated": readiness["ai_generated"],
+        "processing": readiness["processing"],
+        "no_answer": readiness["no_answer"],
+    }

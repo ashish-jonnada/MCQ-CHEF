@@ -17,7 +17,9 @@ from services.admin import (
 )
 from services.ai_worker import enqueue_ai_job, enqueue_question_ai, start_worker
 from services.db import (
+    classify_question_readiness,
     get_db,
+    get_pdf_answer_summary,
     get_pdf_sections,
     init_db,
     record_answer_candidate,
@@ -730,6 +732,8 @@ def _load_session_questions_and_answers(conn, session_row, reveal_answers: bool 
             exps = exp_map.get(qid, {})
             item["explanation"] = exps.get("pdf") or exps.get("ai_local") or ""
             item["explanation_source"] = "pdf" if exps.get("pdf") else ("ai_local" if exps.get("ai_local") else "")
+            if session_row["mode"] == "learn":
+                item["readiness"] = classify_question_readiness(conn, item)
 
     return ordered_questions, answers
 
@@ -1052,6 +1056,51 @@ def get_quiz_session(session_id: int):
         questions, answers = _load_session_questions_and_answers(conn, refreshed_row)
 
     return jsonify({"session": session_data, "questions": questions, "answers": answers})
+
+
+@app.route("/api/quiz-sessions/<int:session_id>/readiness", methods=["GET"])
+def get_quiz_session_readiness(session_id: int):
+    with get_db() as conn:
+        session_row = conn.execute("SELECT * FROM quiz_sessions WHERE id = ?", (session_id,)).fetchone()
+        if not session_row:
+            return jsonify({"error": "Quiz session not found."}), 404
+        if session_row["mode"] == "exam":
+            return jsonify({"error": "Readiness polling is not available in Exam Mode."}), 403
+
+        questions, _ = _load_session_questions_and_answers(conn, session_row, reveal_answers=True)
+        counts = {"verified": 0, "ai_generated": 0, "processing": 0, "no_answer": 0, "total": len(questions)}
+        items = []
+        for q in questions:
+            r = q.get("readiness") or classify_question_readiness(conn, q)
+            counts[r] = counts.get(r, 0) + 1
+            items.append(
+                {
+                    "id": q["id"],
+                    "readiness": r,
+                    "correct_answer": q.get("correct_answer", ""),
+                    "answer_source": q.get("answer_source", ""),
+                    "verification_status": q.get("verification_status", ""),
+                    "explanation": q.get("explanation", ""),
+                    "explanation_source": q.get("explanation_source", ""),
+                }
+            )
+    return jsonify({"session_id": session_id, "counts": counts, "questions": items})
+
+
+@app.route("/api/pdfs/<int:pdf_id>/quiz-summary", methods=["GET"])
+def get_pdf_quiz_summary(pdf_id: int):
+    section = (request.args.get("section") or "all").strip()
+    raw_count = request.args.get("count")
+    try:
+        count = int(raw_count) if raw_count and raw_count != "all" else None
+    except ValueError:
+        count = None
+    with get_db() as conn:
+        pdf_row = conn.execute("SELECT id FROM pdfs WHERE id = ?", (pdf_id,)).fetchone()
+        if not pdf_row:
+            return jsonify({"error": "PDF not found."}), 404
+        summary = get_pdf_answer_summary(conn, pdf_id, section_name=section, question_count=count)
+    return jsonify({"pdf_id": pdf_id, **summary})
 
 
 @app.route("/api/quiz-sessions/<int:session_id>/answer", methods=["PUT"])

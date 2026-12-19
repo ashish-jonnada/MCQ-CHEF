@@ -1130,6 +1130,11 @@ body {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(156, 163, 175, 0.35) transparent;
 }
 
 .nav-q-btn {
@@ -1147,6 +1152,18 @@ body {
   background: var(--success-bg);
   border-color: #10b981;
   color: var(--success-text);
+}
+
+.nav-q-btn--incorrect {
+  background: rgba(220, 38, 38, 0.2);
+  border-color: #ef4444;
+  color: #fca5a5;
+}
+
+.nav-q-btn--pending {
+  background: rgba(234, 179, 8, 0.16);
+  border-color: #eab308;
+  color: #fde047;
 }
 
 .nav-q-btn--review {
@@ -1698,8 +1715,10 @@ body {
 [data-theme="dark"] .stat-label,
 [data-theme="dark"] .metric-label,
 [data-theme="dark"] .section-subtitle,
-[data-theme="dark"] .preview-status-msg {
-  color: #cbd5e1;
+[data-theme="dark"] .preview-status-msg,
+[data-theme="dark"] .answer-tag,
+[data-theme="dark"] .bookmark-btn {
+  color: #e5e7eb;
 }
 
 [data-theme="dark"] .upload-zone {
@@ -1804,6 +1823,18 @@ body {
   background-color: var(--success-bg);
   border-color: #10b981;
   color: var(--success-text);
+}
+
+[data-theme="dark"] .nav-q-btn--incorrect {
+  background-color: var(--danger-bg, rgba(220, 38, 38, 0.2));
+  border-color: #ef4444;
+  color: #fca5a5;
+}
+
+[data-theme="dark"] .nav-q-btn--pending {
+  background-color: var(--warn-bg, rgba(234, 179, 8, 0.16));
+  border-color: var(--gold-500, #eab308);
+  color: var(--warn-text, #fde047);
 }
 
 [data-theme="dark"] .nav-q-btn--review {
