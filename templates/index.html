@@ -358,6 +358,36 @@
         </div>
       </div>
 
+      <div id="learnReadinessBar" class="quiz-progress-card" style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;justify-content:space-between;">
+        <div id="learnReadinessCounts" style="display:flex;flex-wrap:wrap;gap:0.5rem;font-size:0.85rem;">
+          <span class="badge" data-readiness="verified">Verified: <strong id="countVerified">0</strong></span>
+          <span class="badge" data-readiness="ai_generated">AI Generated – Needs Review: <strong id="countAiGenerated">0</strong></span>
+          <span class="badge" data-readiness="processing">AI Processing: <strong id="countProcessing">0</strong></span>
+          <span class="badge" data-readiness="no_answer">No Answer: <strong id="countNoAnswer">0</strong></span>
+        </div>
+        <div id="learnReadinessFilters" style="display:flex;flex-wrap:wrap;gap:0.35rem;">
+          <button type="button" class="btn btn-sm btn-gold" data-readiness-filter="all">All</button>
+          <button type="button" class="btn btn-sm" data-readiness-filter="verified">Verified</button>
+          <button type="button" class="btn btn-sm" data-readiness-filter="ai_generated">AI Generated</button>
+          <button type="button" class="btn btn-sm" data-readiness-filter="processing">Processing</button>
+          <button type="button" class="btn btn-sm" data-readiness-filter="no_answer">No Answer</button>
+          <button type="button" class="btn btn-sm" id="learnNotifyBtn" aria-expanded="false" aria-label="AI Updates" title="AI Updates" style="display:inline-flex;align-items:center;gap:0.3rem;">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            <span id="learnNotifyCount">0</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="learnNotifyPanel" class="quiz-progress-card" hidden style="position:fixed;top:9.5rem;right:0.75rem;width:min(280px,calc(100vw - 2rem));max-height:min(320px,calc(100vh - 11rem));overflow-y:auto;z-index:1150;padding:0.6rem 0.75rem;box-shadow:0 8px 24px rgba(0,0,0,0.45);">
+        <div style="display:flex;align-items:center;justify-content:space-between;font-size:0.82rem;font-weight:600;margin-bottom:0.4rem;color:#f3f4f6;">
+          <span>AI Updates</span>
+          <span id="learnNotifyPanelCount" style="font-size:0.75rem;color:#eab308;">0</span>
+        </div>
+        <div id="learnNotifyList" style="display:flex;flex-direction:column;gap:0.35rem;font-size:0.8rem;"></div>
+      </div>
+
+      <div id="learnToast" class="quiz-progress-card" role="status" aria-live="polite" hidden style="position:fixed;bottom:1.25rem;right:1.25rem;z-index:1200;max-width:320px;padding:0.65rem 0.9rem;border-left:4px solid var(--gold,#d4af37);box-shadow:0 6px 20px rgba(0,0,0,0.35);pointer-events:none;"></div>
+
       <div class="quiz-progress-card">
         <div class="quiz-progress-meta">
           <span id="practiceQuestionCounter">Question 1 of 60</span>
@@ -809,6 +839,22 @@
       <div class="modal-actions">
         <button type="button" class="btn btn-outline" id="cancelSubmitExamBtn">Cancel</button>
         <button type="button" class="btn btn-gold" id="confirmSubmitExamBtn">Confirm Submit</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="quizStartConfirmModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="quizStartConfirmTitle" style="max-width:440px;">
+      <h3 id="quizStartConfirmTitle">Ready to start?</h3>
+      <div id="quizStartSummaryGrid" style="display:grid;grid-template-columns:1fr;gap:0.4rem;margin:0.75rem 0;font-size:0.88rem;">
+        <div style="display:flex;justify-content:space-between;"><span>Total Questions</span><strong id="sumTotal">0</strong></div>
+        <div style="display:flex;justify-content:space-between;"><span>Answers Available</span><strong id="sumSourceAvail">0</strong></div>
+        <div style="display:flex;justify-content:space-between;"><span>Answers Missing</span><strong id="sumMissingPdf">0</strong></div>
+      </div>
+      <p style="font-size:0.8rem;color:#9ca3af;margin:0 0 0.9rem;">Some answers may be AI-generated and need review.</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline" id="quizConfirmCancelBtn">Cancel</button>
+        <button type="button" class="btn btn-gold" id="quizConfirmProceedBtn">Start Quiz</button>
       </div>
     </div>
   </div>
