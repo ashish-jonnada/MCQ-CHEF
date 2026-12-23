@@ -381,12 +381,17 @@ def process_single_job(
             if item_handler is not None:
                 outcome = item_handler(job, q_obj)
             else:
-                outcome = generate_for_question(
-                    job,
-                    q_obj,
-                    needs_answer=(qid in ans_map),
-                    needs_explanation=(qid in exp_map),
-                )
+                with get_db() as conn:
+                    still_ans, still_exp, fresh_q = _question_needs_ai(conn, qid)
+                if not still_ans and not still_exp:
+                    outcome = {"ok": True, "skipped": True}
+                else:
+                    outcome = generate_for_question(
+                        job,
+                        fresh_q or q_obj,
+                        needs_answer=still_ans,
+                        needs_explanation=still_exp,
+                    )
             if outcome and outcome.get("resource_paused"):
                 now_iso = datetime.now(timezone.utc).isoformat()
                 with get_db() as conn:

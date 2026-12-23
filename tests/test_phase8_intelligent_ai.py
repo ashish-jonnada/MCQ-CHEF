@@ -132,7 +132,7 @@ class TestPhase8IntelligentAI(unittest.TestCase):
 
         self.assertIn("function maybePrioritizeLearnQuestion(q)", src)
         self.assertIn("_prioritizedQuestionIds.has(q.id)", src)
-        self.assertIn("/api/questions/${q.id}/ai-prioritize", src)
+        self.assertIn("/api/quiz-sessions/${sid}/ai-buffer", src)
 
         practice_block = src.split("function renderPracticeQuestion()")[1].split("function renderExamQuestion()")[0]
         exam_block = src.split("function renderExamQuestion()")[1]

@@ -498,18 +498,59 @@ function renderPracticeNavigator() {
 }
 
 const _prioritizedQuestionIds = new Set();
+const _bufferedQuestionIds = new Set();
+const _activePromotedQuestionIds = new Set();
+let _bufferDebounceTimer = null;
+let _bufferSeq = 0;
+
+function isAiEligibleQuestion(item) {
+  if (!item || !item.id) return false;
+  const needsAnswer = !item.correct_answer || item.verification_status === "needs_verification";
+  const needsExplanation = !item.explanation;
+  return needsAnswer || needsExplanation;
+}
 
 function maybePrioritizeLearnQuestion(q) {
-  if (!q || !q.id || _prioritizedQuestionIds.has(q.id)) return;
-  const needsAnswer = !q.correct_answer || q.verification_status === "needs_verification";
-  const needsExplanation = !q.explanation;
-  if (!needsAnswer && !needsExplanation) return;
-  _prioritizedQuestionIds.add(q.id);
-  fetch(`/api/questions/${q.id}/ai-prioritize`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ priority: 100 }),
-  }).catch(() => {});
+  if (!q || !q.id || quizState.mode !== "learn" || !quizState.session?.id) return;
+  const activeEligible = isAiEligibleQuestion(q);
+  if (activeEligible) {
+    _prioritizedQuestionIds.add(q.id);
+  }
+
+  const upcomingIds = [];
+  for (let i = quizState.currentIndex + 1; i < quizState.questions.length && upcomingIds.length < 2; i += 1) {
+    const cand = quizState.questions[i];
+    if (cand && cand.id !== q.id && isAiEligibleQuestion(cand) && !_bufferedQuestionIds.has(cand.id)) {
+      upcomingIds.push(cand.id);
+    }
+  }
+
+  const needActiveSend = activeEligible && !_activePromotedQuestionIds.has(q.id);
+  if (!needActiveSend && upcomingIds.length === 0) return;
+
+  if (_bufferDebounceTimer) clearTimeout(_bufferDebounceTimer);
+  const seq = ++_bufferSeq;
+  const sid = quizState.session.id;
+  _bufferDebounceTimer = setTimeout(() => {
+    _bufferDebounceTimer = null;
+    if (seq !== _bufferSeq || quizState.mode !== "learn" || quizState.session?.id !== sid) return;
+    fetch(`/api/quiz-sessions/${sid}/ai-buffer`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        active_question_id: q.id,
+        upcoming_question_ids: upcomingIds,
+      }),
+    })
+      .then((res) => {
+        if (res.ok) {
+          if (activeEligible) _activePromotedQuestionIds.add(q.id);
+          _bufferedQuestionIds.add(q.id);
+          upcomingIds.forEach((id) => _bufferedQuestionIds.add(id));
+        }
+      })
+      .catch(() => {});
+  }, 150);
 }
 
 function renderPracticeQuestion() {
