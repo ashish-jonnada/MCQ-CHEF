@@ -499,6 +499,7 @@ function renderPracticeNavigator() {
 
 const _prioritizedQuestionIds = new Set();
 const _bufferedQuestionIds = new Set();
+const _activePromotedQuestionIds = new Set();
 let _bufferDebounceTimer = null;
 let _bufferSeq = 0;
 
@@ -524,7 +525,7 @@ function maybePrioritizeLearnQuestion(q) {
     }
   }
 
-  const needActiveSend = activeEligible && !_bufferedQuestionIds.has(q.id);
+  const needActiveSend = activeEligible && !_activePromotedQuestionIds.has(q.id);
   if (!needActiveSend && upcomingIds.length === 0) return;
 
   if (_bufferDebounceTimer) clearTimeout(_bufferDebounceTimer);
@@ -543,6 +544,7 @@ function maybePrioritizeLearnQuestion(q) {
     })
       .then((res) => {
         if (res.ok) {
+          if (activeEligible) _activePromotedQuestionIds.add(q.id);
           _bufferedQuestionIds.add(q.id);
           upcomingIds.forEach((id) => _bufferedQuestionIds.add(id));
         }

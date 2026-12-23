@@ -138,3 +138,5 @@ class TestPhase10AdaptiveBuffering(unittest.TestCase):
         self.assertIn("}, 150);", src)
         self.assertIn("_prioritizedQuestionIds.has(q.id)", src)
         self.assertIn("if (res.ok) {", src)
+        self.assertIn("const _activePromotedQuestionIds = new Set();", src)
+        self.assertIn("!_activePromotedQuestionIds.has(q.id)", src)
