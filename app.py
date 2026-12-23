@@ -1087,6 +1087,57 @@ def get_quiz_session_readiness(session_id: int):
     return jsonify({"session_id": session_id, "counts": counts, "questions": items})
 
 
+@app.route("/api/quiz-sessions/<int:session_id>/ai-buffer", methods=["POST"])
+def buffer_quiz_session_ai(session_id: int):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid JSON payload."}), 400
+
+    active_id = data.get("active_question_id")
+    if isinstance(active_id, bool) or not isinstance(active_id, int):
+        return jsonify({"error": "Valid active_question_id is required."}), 400
+
+    raw_upcoming = data.get("upcoming_question_ids", [])
+    if not isinstance(raw_upcoming, list):
+        return jsonify({"error": "upcoming_question_ids must be a list."}), 400
+
+    with get_db() as conn:
+        session_row = conn.execute("SELECT * FROM quiz_sessions WHERE id = ?", (session_id,)).fetchone()
+        if not session_row:
+            return jsonify({"error": "Quiz session not found."}), 404
+        if session_row["mode"] == "exam":
+            return jsonify({"error": "AI buffering is not available in Exam Mode."}), 403
+        if session_row["mode"] != "learn":
+            return jsonify({"error": "Unsupported quiz session mode."}), 400
+
+        try:
+            session_qids = set(json.loads(session_row["question_ids_json"] or "[]"))
+        except (TypeError, ValueError):
+            return jsonify({"error": "Invalid session question list."}), 400
+
+    if active_id not in session_qids:
+        return jsonify({"error": "active_question_id does not belong to this session."}), 400
+
+    upcoming_ids: list[int] = []
+    seen = {active_id}
+    for uid in raw_upcoming:
+        if isinstance(uid, bool) or not isinstance(uid, int) or uid not in session_qids:
+            return jsonify({"error": "upcoming_question_ids contains invalid question ID."}), 400
+        if uid not in seen:
+            seen.add(uid)
+            upcoming_ids.append(uid)
+            if len(upcoming_ids) >= 2:
+                break
+
+    active_res = enqueue_question_ai(active_id, priority=100)
+    upcoming_res = [enqueue_question_ai(uid, priority=50) for uid in upcoming_ids]
+    return jsonify({
+        "session_id": session_id,
+        "active": active_res,
+        "upcoming": upcoming_res,
+    })
+
+
 @app.route("/api/pdfs/<int:pdf_id>/quiz-summary", methods=["GET"])
 def get_pdf_quiz_summary(pdf_id: int):
     section = (request.args.get("section") or "all").strip()
